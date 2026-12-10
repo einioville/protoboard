@@ -3,8 +3,9 @@ import QtQuick.Controls.Basic
 import "Style.js" as Style
 
 // The round's scenarios as chips; a dot marks those this prototype has notes in. After
-// them, the data the scenario on show feeds the app, when it feeds any.
-Row {
+// them, the data the scenario on show feeds the app, when it feeds any. Chips that do not
+// fit on one line wrap onto the next.
+Flow {
     id: bar
 
     required property Review review
@@ -30,8 +31,10 @@ Row {
             focusPolicy: Qt.NoFocus
             onClicked: bar.review.show(bar.review.protoId, modelData.id)
 
-            ToolTip.visible: hovered && !!modelData.description
-            ToolTip.text: modelData.description || ""
+            Accessible.name: label.text + (noteCount > 0 ? qsTr(", has notes") : "")
+            ToolTip.visible: hovered
+            ToolTip.text: (modelData.description ? modelData.description + "\n" : "")
+                          + qsTr("Ctrl+PgUp / Ctrl+PgDn step through the scenarios")
             ToolTip.delay: 500
 
             background: Rectangle {

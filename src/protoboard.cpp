@@ -30,7 +30,7 @@ bool open(QQmlApplicationEngine &engine, const QString &dir) {
 }
 
 bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources) {
-    static const QRegularExpression namePattern(QStringLiteral("^[a-z][a-z0-9-]*$"));
+    static const QRegularExpression namePattern(QStringLiteral("\\A[a-z][a-z0-9-]*\\z"));
     QSet<QString> names;
     for (SourceAdapter *source : sources) {
         if (!source) {
@@ -50,6 +50,19 @@ bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceA
             qWarning("protoboard: data source \"%s\" lives on another thread than the engine",
                      qPrintable(source->name()));
             return false;
+        }
+        if (const auto *property = qobject_cast<PropertySource *>(source)) {
+            if (!property->target()) {
+                qWarning("protoboard: data source \"%s\" has no object to write (did "
+                         "singletonInstance() find the singleton?)",
+                         qPrintable(source->name()));
+                return false;
+            }
+            if (property->target()->thread() != engine.thread()) {
+                qWarning("protoboard: data source \"%s\" writes a %s that lives on another thread than the engine",
+                         qPrintable(source->name()), property->target()->metaObject()->className());
+                return false;
+            }
         }
         names.insert(source->name());
     }

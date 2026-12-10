@@ -48,8 +48,10 @@ One folder per round: `<rounds>/<element-slug>/round-<n>/`, so earlier feedback 
   the brief is narrow; in later rounds, variations on what was kept. Name each by its
   choice and give it a one-line `summary` that says what it tries.
 - **Scenarios.** Every scenario from step 1, with data in [formats.md](formats.md#data-sources):
-  `sources` for the host's data sources, `data` for a prototype's `property var scenario`,
-  and a `setup` file only for what neither covers. Before writing data, look in the data
+  `sources` for the host's data sources, `properties` for what the element takes as
+  properties (every prototype declares the same ones as the current version, which then
+  needs no wrapper file; a `required` one still needs a wrapper), `data` for a prototype's
+  `property var scenario`, and a `setup` file only for what none of these covers. Before writing data, look in the data
   library (`.protoboard/data/`) and use an entry that fits by name (`{"$use": "…"}`, with
   `set` or `add` for an edge case). Write new data with generators, not long point lists,
   and put any that another round or element could use into the library, named for what it
@@ -72,7 +74,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --prot
 It renders every prototype in every scenario into `<round>/check/` and exits 1 if any
 failed to load or a scenario's data was bad (each error names the scenario, the source and
 the place in the file), with the errors on stdout. Fix what failed. Then look at every render
-yourself and judge it as the user will: clipped or overlapping text, wrong data, empty
+yourself and judge it as the user will (one caught still loading needs a `settle` on its
+prototype): clipped or overlapping text, wrong data, empty
 areas, something that does not match its summary. Warnings on stdout that name a round
 file are bugs too. Fix and check again.
 

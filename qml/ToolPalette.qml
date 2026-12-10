@@ -116,7 +116,7 @@ Rectangle {
         IconButton {
             iconName: "undo"
             tip: qsTr("Undo (Ctrl+Z)")
-            enabled: { tools.review.store.rev; return tools.review.store.notes(tools.review.viewKey).length > 0 }
+            enabled: { tools.review.store.rev; return !tools.review.busy && tools.review.store.canUndo(tools.review.viewKey) }
             onClicked: tools.review.store.undo(tools.review.viewKey)
         }
     }

@@ -3,15 +3,17 @@
     "title": "Status tile",
     "round": 1,
     "brief": "The example app's status tile as it is, and two ways to make a low value stand out.",
-    "canvas": { "width": 280, "height": 180, "background": "#101216" },
+    "canvas": { "width": 240, "height": 140, "background": "#101216" },
     "scenarios": [
-        { "id": "normal", "label": "Normal", "data": { "title": "Battery", "value": "72", "unit": "%", "low": false } },
-        { "id": "low", "label": "Low", "data": { "title": "Battery", "value": "8", "unit": "%", "low": true } },
+        { "id": "normal", "label": "Normal",
+          "properties": { "title": "Battery", "value": "72", "unit": "%", "warning": false } },
+        { "id": "low", "label": "Low",
+          "properties": { "title": "Battery", "value": "8", "unit": "%", "warning": true } },
         { "id": "long", "label": "Long title", "description": "A title longer than the tile",
-          "data": { "title": "Battery at the summer cottage", "value": "72", "unit": "%", "low": false } }
+          "properties": { "title": "Battery at the summer cottage", "value": "72", "unit": "%", "warning": false } }
     ],
     "prototypes": [
-        { "id": "current", "label": "Current", "baseline": true, "file": "current.qml",
+        { "id": "current", "label": "Current", "baseline": true, "type": "Demo.StatusTile",
           "summary": "The tile as the app has it: amber border and value when low." },
         { "id": "A", "label": "Filled when low", "file": "A.qml",
           "summary": "The whole tile turns amber when low, so it reads from across the room." },

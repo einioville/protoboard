@@ -11,11 +11,12 @@ ColumnLayout {
     required property Review review
 
     readonly property var keptLabels: {
-        review.store.rev
+        review.store.protoRev
         return review.prototypes.filter(p => review.store.proto(p.id).selected).map(p => p.label || p.id)
     }
     readonly property int noteTotal: {
         review.store.rev
+        review.store.protoRev
         return review.prototypes.reduce((sum, p) => sum + review.store.noteCount(p.id), 0)
     }
 

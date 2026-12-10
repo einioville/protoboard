@@ -15,6 +15,8 @@ AbstractButton {
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
 
+    Accessible.name: tip
+
     ToolTip.visible: hovered && tip.length > 0
     ToolTip.text: tip
     ToolTip.delay: 500

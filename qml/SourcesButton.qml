@@ -23,8 +23,17 @@ AbstractButton {
     focusPolicy: Qt.NoFocus
     onClicked: popup.opened ? popup.close() : popup.open()
 
+    Connections {
+        target: button.review
+        function onDataToggled() {
+            if (button.visible)
+                button.clicked()
+        }
+    }
+
+    Accessible.name: label.text
     ToolTip.visible: hovered && !popup.opened
-    ToolTip.text: qsTr("The data this scenario feeds the app")
+    ToolTip.text: qsTr("The data this scenario feeds the app (D)")
     ToolTip.delay: 500
 
     background: Rectangle {
@@ -50,71 +59,80 @@ AbstractButton {
 
         y: button.height + 6
         width: 480
+        // Within the window, scrolling when the sources and their errors do not fit.
+        height: Math.min(implicitHeight, Overlay.overlay ? Overlay.overlay.height - 140 : implicitHeight)
         padding: 16
         background: Rectangle {
             radius: Style.radius
             color: Style.raised
             border.color: Style.line
         }
-        contentItem: Column {
-            spacing: 14
+        contentItem: ScrollView {
+            id: scroll
+            clip: true
+            contentWidth: availableWidth
 
-            Repeater {
-                model: button.entries
+            Column {
+                width: scroll.availableWidth
+                spacing: 14
 
-                Column {
-                    id: entry
+                Repeater {
+                    model: button.entries
 
-                    required property var modelData
+                    Column {
+                        id: entry
 
-                    width: popup.availableWidth
-                    spacing: 4
+                        required property var modelData
 
-                    Row {
-                        spacing: 8
+                        width: scroll.availableWidth
+                        spacing: 4
+
+                        Row {
+                            spacing: 8
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: entry.modelData.name
+                                color: Style.text
+                                font.pixelSize: Style.font
+                                font.weight: Font.DemiBold
+                            }
+                            Tag {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: entry.modelData.kind.length > 0
+                                text: entry.modelData.kind
+                            }
+                            Tag {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: entry.modelData.pulled
+                                text: qsTr("pulled")
+                            }
+                        }
                         Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: entry.modelData.name
-                            color: Style.text
-                            font.pixelSize: Style.font
-                            font.weight: Font.DemiBold
+                            width: parent.width
+                            visible: text.length > 0
+                            text: entry.modelData.origin
+                            color: Style.faint
+                            font.pixelSize: Style.smallFont
+                            elide: Text.ElideRight
                         }
-                        Tag {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: entry.modelData.kind.length > 0
-                            text: entry.modelData.kind
+                        Text {
+                            width: parent.width
+                            visible: text.length > 0
+                            text: entry.modelData.summary
+                            color: Style.dim
+                            font.pixelSize: Style.smallFont
+                            wrapMode: Text.Wrap
                         }
-                        Tag {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: entry.modelData.pulled
-                            text: qsTr("pulled")
+                        Text {
+                            width: parent.width
+                            visible: text.length > 0
+                            // The diagnostic without the scenario and source it is already under.
+                            text: entry.modelData.error.replace(/^scenario ".*?" source ".*?" /, "")
+                            color: Style.danger
+                            font.pixelSize: Style.smallFont
+                            font.family: "monospace"
+                            wrapMode: Text.Wrap
                         }
-                    }
-                    Text {
-                        width: parent.width
-                        visible: text.length > 0
-                        text: entry.modelData.origin
-                        color: Style.faint
-                        font.pixelSize: Style.smallFont
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        width: parent.width
-                        visible: text.length > 0
-                        text: entry.modelData.summary
-                        color: Style.dim
-                        font.pixelSize: Style.smallFont
-                        wrapMode: Text.Wrap
-                    }
-                    Text {
-                        width: parent.width
-                        visible: text.length > 0
-                        // The diagnostic without the scenario and source it is already under.
-                        text: entry.modelData.error.replace(/^scenario ".*?" source ".*?" /, "")
-                        color: Style.danger
-                        font.pixelSize: Style.smallFont
-                        font.family: "monospace"
-                        wrapMode: Text.Wrap
                     }
                 }
             }

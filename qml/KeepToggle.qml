@@ -12,25 +12,27 @@ AbstractButton {
     property bool compact: false
 
     readonly property bool kept: {
-        review.store.rev
+        review.store.protoRev
         return review.store.proto(protoId).selected
     }
 
     implicitHeight: compact ? 28 : 40
     implicitWidth: compact ? 28 : row.implicitWidth + 28
     hoverEnabled: true
-    focusPolicy: Qt.NoFocus
+    focusPolicy: compact ? Qt.NoFocus : Qt.TabFocus
     onClicked: review.store.setSelected(protoId, !kept)
 
-    ToolTip.visible: compact && hovered
-    ToolTip.text: kept ? qsTr("Kept - click to drop") : qsTr("Keep this one")
+    Accessible.name: kept ? qsTr("Kept") : qsTr("Keep this one")
+    ToolTip.visible: hovered
+    ToolTip.text: (kept ? qsTr("Kept - click to drop") : qsTr("Keep this one"))
+                  + (protoId === review.protoId ? " (K)" : "")
     ToolTip.delay: 400
 
     background: Rectangle {
         radius: toggle.compact ? width / 2 : Style.smallRadius
         color: toggle.kept ? Style.keep : (toggle.hovered ? Style.hover : (toggle.compact ? "transparent" : Style.raised))
-        border.color: toggle.kept ? Style.keep : (toggle.compact ? Style.faint : Style.line)
-        border.width: toggle.compact ? 1.5 : 1
+        border.color: toggle.visualFocus ? Style.text : (toggle.kept ? Style.keep : (toggle.compact ? Style.faint : Style.line))
+        border.width: toggle.compact ? 1.5 : (toggle.visualFocus ? 2 : 1)
     }
     contentItem: Item {
         Row {

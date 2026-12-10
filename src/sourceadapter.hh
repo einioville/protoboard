@@ -67,13 +67,17 @@ private:
 
 // A `record` source written straight into an object's properties: each field sets the
 // property of the same name on `target` (typically a singleton), and reset() puts back
-// what those properties held before protoboard first set them. For a host object whose
-// properties are writable, this is the whole adapter.
+// what those properties held before protoboard first set them. A record with a field the
+// target has no writable property for, or cannot take, changes nothing. For a host object
+// whose properties are writable, this is the whole adapter. `target` lives on the GUI
+// thread; open() refuses one that is null or lives elsewhere.
 class PropertySource : public SourceAdapter {
     Q_OBJECT
 
 public:
     PropertySource(const QString &name, QObject *target, QObject *parent = nullptr);
+
+    QObject *target() const { return m_target; }
 
     QString apply(const QVariant &value) override;
     void reset() override;
