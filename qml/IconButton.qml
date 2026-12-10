@@ -1,0 +1,34 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import "Style.js" as Style
+
+// A square icon button for the tool palette, optionally checkable, with a tooltip.
+AbstractButton {
+    id: button
+
+    property string iconName
+    property string tip
+    property color iconColor: checked ? Style.window : Style.text
+
+    implicitWidth: 38
+    implicitHeight: 38
+    hoverEnabled: true
+    focusPolicy: Qt.NoFocus
+
+    ToolTip.visible: hovered && tip.length > 0
+    ToolTip.text: tip
+    ToolTip.delay: 500
+
+    background: Rectangle {
+        radius: Style.smallRadius
+        color: button.checked ? Style.accent : (button.hovered ? Style.hover : "transparent")
+    }
+    contentItem: Item {
+        Icon {
+            anchors.centerIn: parent
+            name: button.iconName
+            color: button.enabled ? button.iconColor : Style.faint
+            size: 20
+        }
+    }
+}

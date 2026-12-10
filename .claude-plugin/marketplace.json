@@ -1,0 +1,13 @@
+{
+    "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+    "name": "protoboard",
+    "owner": { "name": "einioville" },
+    "plugins": [
+        {
+            "name": "protoboard",
+            "description": "Prototype UI elements of a Qt Quick app as live variants and review them in protoboard's window.",
+            "source": "./",
+            "category": "development"
+        }
+    ]
+}
