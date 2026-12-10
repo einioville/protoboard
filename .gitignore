@@ -4,3 +4,6 @@ example/*/feedback.json
 example/*/review-draft.json
 example/*/check/
 example/*/check.json
+example/*/review.lock
+example/*/check.lock
+example/*/review-recovered-*/

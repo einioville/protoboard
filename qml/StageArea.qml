@@ -10,6 +10,11 @@ RowLayout {
 
     required property Review review
     readonly property alias primary: primaryStage
+    readonly property bool comparing: review.comparing
+    // Set the first time the reviewer compares; the second stage then stays.
+    property bool compared: false
+
+    onComparingChanged: if (comparing) compared = true
 
     spacing: 1
 
@@ -58,13 +63,17 @@ RowLayout {
             current: area.review.compareId
             onPicked: id => area.review.compareId = id
         }
-        Stage {
+        // Made the first time the reviewer compares, then kept like the prototypes in it.
+        Loader {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            review: area.review
-            protoId: area.review.compareId
-            annotatable: false
-            ownsScenario: false
+            active: area.compared
+            sourceComponent: Stage {
+                review: area.review
+                protoId: area.review.compareId
+                annotatable: false
+                ownsScenario: false
+            }
         }
     }
 }

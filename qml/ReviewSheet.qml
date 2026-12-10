@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "Style.js" as Style
 
@@ -43,18 +44,28 @@ Rectangle {
 
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.line }
 
-        Column {
+        // The prototypes, scrolling past six, so the notes and the way out keep their room.
+        ScrollView {
+            id: protoList
             Layout.fillWidth: true
-            spacing: 2
+            Layout.preferredHeight: Math.min(protoColumn.implicitHeight, 6.5 * 46)
+            contentWidth: availableWidth
+            clip: true
 
-            Repeater {
-                model: sheet.review.prototypes
+            Column {
+                id: protoColumn
+                width: protoList.availableWidth
+                spacing: 2
 
-                PrototypeRow {
-                    required property var modelData
-                    width: parent.width
-                    review: sheet.review
-                    proto: modelData
+                Repeater {
+                    model: sheet.review.prototypes
+
+                    PrototypeRow {
+                        required property var modelData
+                        width: protoColumn.width
+                        review: sheet.review
+                        proto: modelData
+                    }
                 }
             }
         }

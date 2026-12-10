@@ -23,14 +23,36 @@ Item {
     readonly property real shownScale: review.fit ? Math.max(0.1, fitScale) : 1
     readonly property string viewKey: review.store.key(protoId, review.scenarioId)
 
-    // Saves the component and the notes over it, at full size, as the PNG at `path`.
+    // Why the backdrop and the scenario's setup file did not load, "" when they did.
+    property string backdropError: ""
+    property Item setup: null
+    readonly property string setupError: setup ? setup.error : ""
+    // What is wrong with the view on show besides the prototype not loading: shown
+    // under the stage, so the reviewer is not left guessing at a blank or default view.
+    readonly property string issues: [backdropError, setupError, currentSlot ? currentSlot.propertyError : ""]
+        .filter(e => e.length > 0).join("\n")
+    property Item currentSlot: null
+
+    // Saves the component and the notes over it, at full size, as the PNG at `path`,
+    // then calls `done` with whether it was saved.
     function snapshot(path, done) {
-        if (!frame.grabToImage(result => {
-            result.saveToFile(path)
-            done()
-        })) {
-            done()
+        let called = false
+        const finish = ok => {
+            if (called)
+                return
+            called = true
+            grabTimeout.stop()
+            done(ok)
         }
+        grabTimeout.fail = () => finish(false)
+        grabTimeout.restart()
+        // A grab that comes back after its timeout writes nothing: a newer one may have
+        // saved the same file since.
+        if (!frame.grabToImage(result => {
+            if (!called)
+                finish(result.saveToFile(path))
+        }))
+            finish(false)
     }
 
     // A prototype given as a type of the host's own modules, "<module URI>.<Type>".
@@ -40,17 +62,42 @@ Item {
                        : null
     }
 
-    // Why the prototype `id` did not load, or "" when it did (or was not built yet).
+    // Why the QML file at `url` did not load. A file that compiled but whose object
+    // could not be created has no compile error to show.
+    function loadError(url) {
+        const component = Qt.createComponent(url)
+        return (component ? component.errorString().trim() : "")
+            || qsTr("%1: its object could not be created; the app's warnings say why").arg(url)
+    }
+
+    // Everything wrong with prototype `id` in the scenario on show, one per line, or ""
+    // when it loaded and took the scenario's data (or was not built yet).
     function errorFor(id) {
+        const errors = [backdropError, setupError]
         for (let i = 0; i < slots.count; ++i) {
             const slot = slots.itemAt(i)
             if (slot && slot.modelData.id === id)
-                return slot.error
+                errors.push(slot.error, slot.propertyError)
         }
-        return ""
+        return errors.filter(e => e.length > 0).join("\n")
     }
 
     clip: true
+
+    // A scenario's property on a prototype's root, while that scenario is on show: when a
+    // scenario does not set it, the Binding is turned off and puts back what the prototype
+    // had, its own binding included, so a view looks the same whatever was shown before it.
+    Component {
+        id: propertyBinding
+        Binding {}
+    }
+
+    Timer {
+        id: grabTimeout
+        property var fail
+        interval: 3000
+        onTriggered: fail()
+    }
 
     Rectangle {
         anchors.centerIn: frame
@@ -79,11 +126,28 @@ Item {
             anchors.fill: parent
             active: !!stage.review.canvas.backdrop
             source: active ? stage.review.session.url(stage.review.canvas.backdrop) : ""
+            onStatusChanged: stage.backdropError = status === Loader.Error
+                ? qsTr("The backdrop %1 did not load: %2").arg(stage.review.canvas.backdrop).arg(stage.loadError(source))
+                : ""
         }
 
-        Loader {
-            active: stage.ownsScenario && !!stage.review.scenario.setup
-            source: active ? stage.review.session.url(stage.review.scenario.setup) : ""
+        // The scenario's setup file, made anew on every switch of scenario (after the
+        // session has fed the new scenario's sources), even when two scenarios share it.
+        Repeater {
+            model: stage.ownsScenario ? [stage.review.scenarioId] : []
+            onItemAdded: (index, item) => stage.setup = item
+
+            Loader {
+                required property string modelData
+                readonly property string file: (stage.review.scenarios.find(s => s.id === modelData) || {}).setup || ""
+                property string error: ""
+
+                active: file.length > 0
+                source: active ? stage.review.session.url(file) : ""
+                onStatusChanged: error = status === Loader.Error
+                    ? qsTr("The setup %1 did not load: %2").arg(file).arg(stage.loadError(source))
+                    : ""
+            }
         }
 
         Repeater {
@@ -97,17 +161,71 @@ Item {
                 readonly property bool current: modelData.id === stage.protoId
                 property bool built: current
                 property string error: ""
-                // A file of the round, or a type of the host's modules: made once, so the
-                // Loader's sourceComponent never changes under a file it has loaded.
+                // Which of the scenario's `properties` the prototype has no property for.
+                property string propertyError: ""
+                // A type of the host's modules, made once, when the slot is first built:
+                // the Loader's sourceComponent then never changes under what it loaded.
                 readonly property string typeName: slot.modelData.type || ""
-                readonly property Component typeComponent: slot.typeName ? stage.typeComponent(slot.typeName) : null
+                readonly property Component typeComponent: slot.built && slot.typeName ? stage.typeComponent(slot.typeName) : null
                 // Whether the prototype declares `scenario`, read once it loads: a
                 // binding testing it would read the property the Binding writes.
                 property bool takesScenario: false
+                // A Binding per property any scenario set on this prototype, by name.
+                property var overrides: new Map()
+
+                // Sets the scenario's `properties` on the prototype's root, and puts back
+                // those an earlier scenario set and this one does not.
+                function applyProperties() {
+                    const item = loader.item
+                    if (!item)
+                        return
+                    const properties = stage.review.scenario.properties || {}
+                    const names = Object.keys(properties)
+                    for (const [name, binding] of overrides) {
+                        if (!names.includes(name))
+                            binding.when = false
+                    }
+                    const problems = []
+                    for (const name of names) {
+                        const value = properties[name]
+                        // Checked against the property itself (it exists, is writable, and
+                        // the value converts to its type): a Binding would drop a value it
+                        // cannot write without a word.
+                        // The value goes in as checkProperty() converted it, so the prototype
+                        // shows what the check passed ("false" as false, not as true).
+                        const checked = stage.review.session.checkProperty(item, name, value)
+                        if (checked.error.length > 0) {
+                            problems.push(slot.modelData.id + " " + checked.error)
+                            const stale = overrides.get(name)
+                            if (stale)
+                                stale.when = false
+                            continue
+                        }
+                        let binding = overrides.get(name)
+                        if (binding) {
+                            binding.value = checked.value
+                            binding.when = true
+                        } else {
+                            overrides.set(name, propertyBinding.createObject(slot, { target: item, property: name, value: checked.value, when: true }))
+                        }
+                    }
+                    propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
+                }
 
                 anchors.fill: parent
                 visible: current
-                onCurrentChanged: if (current) built = true
+                onCurrentChanged: {
+                    if (current) {
+                        built = true
+                        stage.currentSlot = slot
+                    }
+                }
+                Component.onCompleted: if (current) stage.currentSlot = slot
+
+                Connections {
+                    target: stage.review
+                    function onScenarioChanged() { slot.applyProperties() }
+                }
 
                 Loader {
                     id: loader
@@ -119,15 +237,14 @@ Item {
                         if (status !== Loader.Error)
                             return
                         slot.error = slot.typeName
-                            ? (slot.typeComponent ? slot.typeComponent.errorString()
-                                                  : qsTr("\"%1\" is not <module>.<Type>").arg(slot.typeName))
-                            : Qt.createComponent(source).errorString()
+                            ? (slot.typeComponent.errorString().trim()
+                               || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
+                            : stage.loadError(source)
                     }
-                    Component.onCompleted: {
-                        if (slot.typeName && !slot.typeComponent)
-                            slot.error = qsTr("\"%1\" is not <module>.<Type>").arg(slot.typeName)
+                    onLoaded: {
+                        slot.takesScenario = "scenario" in item
+                        slot.applyProperties()
                     }
-                    onLoaded: slot.takesScenario = "scenario" in item
                 }
 
                 Binding {
@@ -159,6 +276,22 @@ Item {
     }
 
     Text {
+        anchors.left: parent.left
+        anchors.right: sizeText.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 10
+        visible: stage.issues.length > 0
+        text: stage.issues
+        color: Style.danger
+        font.pixelSize: Style.smallFont
+        font.family: "monospace"
+        wrapMode: Text.Wrap
+        maximumLineCount: 4
+        elide: Text.ElideRight
+    }
+
+    Text {
+        id: sizeText
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 10

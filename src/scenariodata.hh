@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QDir>
+#include <QHash>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QList>
 #include <QMap>
 #include <QString>
@@ -20,6 +22,12 @@ struct ResolvedSource {
     QString where;    // the source in round.json, as a JSON pointer
     QVariant value;   // what apply() gets; invalid when `error` is set
     QString error;    // the whole diagnostic line, "" when the data resolved
+    // Why the host's adapter refused the value the last time it was applied, as a whole
+    // diagnostic line; "" when it took it (or it was not applied yet).
+    QString applyError;
+
+    // The resolution error, else the latest apply error.
+    QString problem() const { return error.isEmpty() ? applyError : error; }
 };
 
 // Resolves the `sources` of a round's scenarios. Formats: skills/protoboard/formats.md.
@@ -43,11 +51,23 @@ public:
     // time) when set, else the current time; whole seconds either way.
     static qint64 anchorNow();
 
+    // A JSON file as read once for every reference to it: its content, or why it could
+    // not be read.
+    struct ParsedFile {
+        QJsonValue value;
+        QString error;
+    };
+
 private:
     QDir m_roundDir;
     QStringList m_libraries;
     QMap<QString, QString> m_declared;
     qint64 m_anchorMs;
+    // By absolute path: a library entry several scenarios use is read and parsed once.
+    mutable QHash<QString, ParsedFile> m_files;
+    // By kind and absolute path: an entry `$use`d without changes, resolved once, so the
+    // scenarios that use it share one value.
+    mutable QHash<QString, std::pair<QVariant, QString>> m_entries;
 };
 
 }  // namespace protoboard

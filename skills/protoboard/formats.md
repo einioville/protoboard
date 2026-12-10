@@ -10,6 +10,13 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   data/<name>.json      data entries only this round uses, if any (agent)
   scenarios/…           scenario setup files, if any (agent)
   review-draft.json     the reviewer's work so far, restored on reopening (protoboard)
+  review-recovered-<n>/ a draft that could not be used, moved aside with the feedback.json
+                        and feedback/ it went with, or a copy of one with notes on ids the
+                        round no longer has (protoboard; the review goes on without them)
+  review.lock           held while a review window has the round open; a second window on
+                        it does not start (protoboard)
+  check.lock            the same for a check: a second check of the round exits 1 and
+                        leaves the running one's check/ and check.json alone (protoboard)
   feedback.json         the review's outcome (protoboard, on submit or close)
   feedback/*.png        a snapshot per view with notes (protoboard)
   check.json, check/    a check's renders and errors (protoboard, check mode)
@@ -29,6 +36,7 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
     "scenarios": [
         { "id": "parked", "label": "Parked", "description": "Tooltip text",
           "sources": { "grid-phases": { "$use": "evening-load" }, "car": { "Gear": "P", "BatteryLevel": 72 } },
+          "properties": { "title": "Model 3", "range": 412 },
           "data": { "speed": 0 }, "setup": "scenarios/parked.qml" }
     ],
     "prototypes": [
@@ -43,21 +51,39 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   prototype is created at this size (a prototype's own `width` / `height` override it).
   `background` is a colour drawn under it; `backdrop` a QML file drawn under it instead, for
   what the element sits on in the app (a wallpaper, a glass panel's backdrop).
-- `scenarios`: the states every prototype is shown in, each with its fake data, given three
+- `scenarios`: the states every prototype is shown in, each with its fake data, given four
   ways. Use the first that fits:
   - `sources`: data for the host's **data sources** (its singletons, models and histories),
     by source name. See [Data sources](#data-sources) below.
+  - `properties`: values for properties of each prototype's root, by name, set once it is
+    created and again on every switch; a property a scenario leaves out keeps (or gets
+    back) the prototype's own value or binding. For components that take their data as
+    properties: the current version is then its `type` with no wrapper file, and each new
+    prototype declares the same properties. A prototype whose root has no property of a
+    name, has it read-only, or cannot convert the value to its type fails the check; data
+    only some prototypes take goes in `data`. They are set after the prototype is created, so a
+    `required` property, or one its `Component.onCompleted` reads, needs a wrapper file
+    that passes it on.
   - `data`: a prototype whose root declares `property var scenario` gets this object there,
-    and again on every switch. For components that take their data as properties.
-  - `setup`: a QML file (root: an `Item`) created while the scenario is shown, whose
-    `Component.onCompleted` sets data no source covers. It runs after the sources are fed.
+    and again on every switch.
+  - `setup`: a QML file (root: an `Item`) created each time the scenario is shown, whose
+    `Component.onCompleted` sets data no source covers. It runs after the sources are fed,
+    also when the scenario before used the same file.
 
   With no scenarios there is one, `default`.
 - `prototypes`: shown in this order. `baseline: true` marks the element as the app has it
   today; it is listed with a dot, the others get the letters A, B, C… The `id` names the
   prototype in `feedback.json` and in snapshot names. A prototype is a `file` of the round,
   or a `type` of the host's own QML modules, `"<module URI>.<Type>"`, so the current
-  version needs no file at all.
+  version needs no file at all; it has one or the other.
+- **Ids** of prototypes and of scenarios are letters and digits with single `-` or `_`
+  between them (`current`, `A`, `near-fuse`), each used once in its list, ignoring case,
+  since they make up file names. A round with a bad id, no prototypes, or a prototype
+  with neither `file` nor `type` does not open: the window and the check say what is
+  wrong, where.
+- `settle`: on the round or on a prototype (which wins), the least time in milliseconds
+  a view takes before it is rendered for a check or snapshotted on submit, for content
+  that arrives after a pause (a loading timer, a slow reply). See [check.json](#checkjson).
 - A prototype file is ordinary QML loaded from disk in the host's own engine: it imports the
   host's modules (and so its singletons and components), and QML files beside it in the round
   folder are available to it by name, so a prototype can be split into parts.
@@ -90,7 +116,8 @@ Empty is valid: `{}`, `[]`, a channel with `"points": []`. Labels are unique wit
 Times are **relative to now**, so data never goes stale: a number of seconds, or a string
 with a unit, `"500ms"`, `"90s"`, `"15m"`, `"2h"`, `"1d"`; negative is the past, `0` is now.
 A series point's time and a field written `{ "$time": "-5m" }` in a record or list row reach
-the app as milliseconds since the epoch. "Now" is when the review or check started, in whole
+the app as milliseconds since the epoch; `$time` is a field's value, never a whole record
+or row. "Now" is when the review or check started, in whole
 seconds, the same for every scenario; `PROTOBOARD_NOW` (milliseconds since the epoch, or an
 ISO 8601 time) pins it, for a check whose renders show clock times.
 
@@ -181,7 +208,8 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
   decision). At least one prototype is `selected` when the decision is `build`.
 - `views`: only the scenarios with notes. `image` is the prototype in that scenario with the
   notes drawn on it, at canvas size, taken as the reviewer left it (a turned 3D view, an open
-  page); it is empty if no snapshot could be taken.
+  page); it is empty if no snapshot could be saved. A closed window snapshots each changed
+  view before it writes `cancelled`, as a submit does.
 - `notes`: numbered as on the image. A pin's `at` is its spot; a drawing's `box` is
   `[x, y, width, height]` round its strokes, both in canvas pixels. A drawing may carry no
   text: the strokes are the note (a circle round something, an arrow, a crossed-out part).
@@ -193,12 +221,20 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
   "views": [ { "prototype": "A", "scenario": "parked", "image": "/abs/path/check/A--parked.png", "error": "" } ] }
 ```
 
-One entry per prototype × scenario; `error` is the QML load error and the scenario's data
-errors, one per line, empty when it loaded and its data was good.
+One entry per prototype × scenario, scenario by scenario; `error` is everything wrong with
+that view, one per line: the prototype's load error, a backdrop or setup file that did not
+load, `properties` the prototype has none of, the scenario's data errors, and a render that
+could not be saved (its `image` is then empty). It is empty when the view is good. Each view
+is rendered once it has settled: a frame drawn and none for a quarter second after (pulled
+data answered, animations ended), or after 1.5 s for one that never stops moving. That is
+a guess: content that comes after a quiet pause (a 600 ms loading timer) is caught still
+loading unless the prototype or round sets `settle` to at least that pause.
+
+When round.json itself cannot be opened, `views` is empty and `error` beside it says why.
 
 ## Exit codes
 
 | Run | 0 | 1 | 2 |
 |---|---|---|---|
-| review (`--protoboard <round>`) | submitted: `another-round` or `build` | the window did not load | closed: `cancelled` |
-| check (`… --protoboard-check`) | every prototype loaded with good data | a prototype failed to load, a scenario's data was bad, or the window did not load | — |
+| review (`--protoboard <round>`) | submitted: `another-round` or `build` | the window did not load, round.json could not be opened, or `feedback.json` could not be written on close | closed: `cancelled` |
+| check (`… --protoboard-check`) | round.json was good and every view loaded with good data | anything a view's or the round's `error` names, another check of the round is running, or the window did not load | — |

@@ -22,11 +22,11 @@ constexpr qint64 kMaxSafeInteger = 9007199254740991LL;
 constexpr qsizetype kMaxPoints = 100000;
 
 const QRegularExpression &sourceNamePattern() {
-    static const QRegularExpression re(QStringLiteral("^[a-z][a-z0-9-]*$"));
+    static const QRegularExpression re(QStringLiteral("\\A[a-z][a-z0-9-]*\\z"));
     return re;
 }
 const QRegularExpression &entryNamePattern() {
-    static const QRegularExpression re(QStringLiteral("^[a-z0-9][a-z0-9-]*$"));
+    static const QRegularExpression re(QStringLiteral("\\A[a-z0-9][a-z0-9-]*\\z"));
     return re;
 }
 
@@ -109,6 +109,11 @@ struct Gen {
     double at = 0, length = 0, by = 0, on = 0, off = 0, low = 0, high = 0;
     QList<std::pair<double, double>> changes;
     quint32 state = 1;
+    // Steps: the change the next sample has not reached yet, and the value until then.
+    // Samples come in order of time, so each change is passed once.
+    qsizetype nextChange = 0;
+    double stepValue = 0;
+    double lastT = -INFINITY;
 
     // The value at sample `i` of `n`, at `t` seconds from now; `t0` is the first sample's.
     double next(qsizetype i, qsizetype n, double t, double t0) {
@@ -118,16 +123,18 @@ struct Gen {
         case Noise:
             state = 1664525u * state + 1013904223u;
             return base + spread * (2.0 * (state / 4294967296.0) - 1.0);
-        case Steps: {
-            double v = base;
-            for (const auto &change : changes) {
-                if (change.first > t) {
-                    break;
-                }
-                v = change.second;
+        case Steps:
+            if (t < lastT) {
+                nextChange = 0;
             }
-            return v;
-        }
+            if (nextChange == 0) {
+                stepValue = base;
+            }
+            lastT = t;
+            while (nextChange < changes.size() && changes.at(nextChange).first <= t) {
+                stepValue = changes.at(nextChange++).second;
+            }
+            return stepValue;
         case Ramp:
             return n <= 1 ? start : start + (end - start) * double(i) / double(n - 1);
         case Spike:
@@ -158,12 +165,16 @@ struct Channel {
 // Resolves one source of one scenario, stopping at the first error.
 class Resolver {
 public:
-    Resolver(const QDir &roundDir, const QStringList &libraries, qint64 anchorMs, const QString &kind)
-        : m_roundDir(roundDir), m_libraries(libraries), m_anchorMs(anchorMs), m_kind(kind) {}
+    Resolver(const QDir &roundDir, const QStringList &libraries, qint64 anchorMs, const QString &kind,
+             QHash<QString, ScenarioData::ParsedFile> *files, QHash<QString, std::pair<QVariant, QString>> *entries)
+        : m_roundDir(roundDir), m_libraries(libraries), m_anchorMs(anchorMs), m_kind(kind), m_files(files),
+          m_entries(entries) {}
 
     QString error;
     QString errorWhere;
     QString origin = QStringLiteral("inline");
+    // The entry's key in the shared cache when the source is a `$use` without changes.
+    QString entryKey;
 
     // `spec` is the source's member of `sources`, at `loc` in round.json.
     std::optional<QVariant> source(const QJsonValue &spec, const Loc &loc) {
@@ -218,7 +229,7 @@ private:
         if (v.isDouble() && std::isfinite(v.toDouble())) {
             return v.toDouble();
         }
-        static const QRegularExpression re(QStringLiteral("^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(ms|s|m|h|d)\\s*$"));
+        static const QRegularExpression re(QStringLiteral("\\A\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(ms|s|m|h|d)\\s*\\z"));
         const QRegularExpressionMatch m = re.match(v.toString());
         if (!v.isString() || !m.hasMatch()) {
             fail(loc, QStringLiteral("expected seconds or a time like \"-15m\", got %1")
@@ -277,19 +288,29 @@ private:
 
     std::optional<QJsonValue> readJson(const QString &absolute, const Loc &loc, Loc *fileLoc) {
         const QString shown = shownPath(absolute);
-        QFile file(absolute);
-        if (!file.open(QIODevice::ReadOnly)) {
-            fail(loc, QStringLiteral("cannot read \"%1\"").arg(shown));
-            return {};
+        auto cached = m_files->constFind(absolute);
+        if (cached == m_files->constEnd()) {
+            ScenarioData::ParsedFile parsed;
+            QFile file(absolute);
+            if (!file.open(QIODevice::ReadOnly)) {
+                parsed.error = QStringLiteral("cannot read \"%1\"").arg(shown);
+            } else {
+                QJsonParseError parse;
+                const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parse);
+                if (parse.error != QJsonParseError::NoError) {
+                    parsed.error = QStringLiteral("invalid JSON in \"%1\" at byte %2: %3").arg(shown).arg(parse.offset).arg(parse.errorString());
+                } else {
+                    parsed.value = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+                }
+            }
+            cached = m_files->insert(absolute, parsed);
         }
-        QJsonParseError parse;
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parse);
-        if (parse.error != QJsonParseError::NoError) {
-            fail(loc, QStringLiteral("invalid JSON in \"%1\" at byte %2: %3").arg(shown).arg(parse.offset).arg(parse.errorString()));
+        if (!cached->error.isEmpty()) {
+            fail(loc, cached->error);
             return {};
         }
         *fileLoc = Loc{shown, QString(), QFileInfo(absolute).absoluteDir()};
-        return doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+        return cached->value;
     }
 
     // {"$use": "<entry>", "set": {…}} or {"$use": "<entry>", "add": {"<label>": [terms]}}.
@@ -326,6 +347,15 @@ private:
                                                    .arg(name, looked.join(QStringLiteral(", "))));
             return {};
         }
+        const bool changed = obj.contains(QStringLiteral("set")) || obj.contains(QStringLiteral("add"));
+        const QString cacheKey = m_kind + QLatin1Char(':') + path;
+        if (!changed) {
+            if (const auto cached = m_entries->constFind(cacheKey); cached != m_entries->constEnd()) {
+                origin = QStringLiteral("library ") + name;
+                entryKey = cacheKey;
+                return cached->first;
+            }
+        }
         Loc entryLoc;
         const std::optional<QJsonValue> doc = readJson(path, loc / QStringLiteral("$use"), &entryLoc);
         if (!doc) {
@@ -353,10 +383,15 @@ private:
         overrides.set = obj.value(QStringLiteral("set"));
         overrides.add = obj.value(QStringLiteral("add"));
         overrides.loc = loc;
-        if (!overrides.set.isUndefined() || !overrides.add.isUndefined()) {
+        if (changed) {
             origin += QStringLiteral(", changed");
         }
-        return finish(entry.value(QStringLiteral("value")), entryLoc / QStringLiteral("value"), overrides);
+        std::optional<QVariant> value = finish(entry.value(QStringLiteral("value")), entryLoc / QStringLiteral("value"), overrides);
+        if (value && !changed) {
+            m_entries->insert(cacheKey, {*value, QString()});
+            entryKey = cacheKey;
+        }
+        return value;
     }
 
     struct Overrides {
@@ -400,7 +435,7 @@ private:
                     fail(loc / i, QStringLiteral("expected a row object, got %1").arg(jsonType(array.at(i))));
                     return {};
                 }
-                const std::optional<QVariant> row = plain(array.at(i), loc / i);
+                const std::optional<QVariant> row = fields(array.at(i).toObject(), loc / i);
                 if (!row) {
                     return {};
                 }
@@ -416,7 +451,25 @@ private:
             fail(loc, QStringLiteral("expected an object of fields, got %1").arg(jsonType(payload)));
             return {};
         }
-        return plain(payload, loc);
+        return fields(payload.toObject(), loc);
+    }
+
+    // A record or a list row: its fields by name, each as plain() reads it, so a
+    // {"$time": …} is a field's value, never the record or row itself.
+    std::optional<QVariant> fields(const QJsonObject &obj, const Loc &loc) {
+        QVariantMap map;
+        for (auto it = obj.begin(); it != obj.end(); ++it) {
+            if (it.key().startsWith(QLatin1Char('$'))) {
+                fail(loc / it.key(), QStringLiteral("unknown key \"%1\" (\"$time\" goes in a field's value)").arg(it.key()));
+                return {};
+            }
+            const std::optional<QVariant> field = plain(it.value(), loc / it.key());
+            if (!field) {
+                return {};
+            }
+            map.insert(it.key(), *field);
+        }
+        return QVariant(map);
     }
 
     // A field value as is, except that {"$time": "-5m"} becomes milliseconds since the epoch.
@@ -541,14 +594,10 @@ private:
             if (!onlyKeys(obj, {QStringLiteral("label"), QStringLiteral("points"), QStringLiteral("add")}, loc)) {
                 return {};
             }
-            if (!points(obj.value(QStringLiteral("points")), loc / QStringLiteral("points"), &channel)) {
+            if (!points(obj.value(QStringLiteral("points")), loc / QStringLiteral("points"), kMaxPoints - *total, &channel)) {
                 return {};
             }
             *total += channel.t.size();
-            if (*total > kMaxPoints) {
-                fail(loc / QStringLiteral("points"), QStringLiteral("more than %1 points in one source").arg(kMaxPoints));
-                return {};
-            }
         } else {
             for (const QString &key : {QStringLiteral("from"), QStringLiteral("step")}) {
                 if (!obj.contains(key)) {
@@ -597,8 +646,9 @@ private:
         return channel;
     }
 
-    // [[time, value], …], or {"$file": "points.json"} holding that array.
-    bool points(const QJsonValue &value, const Loc &loc, Channel *channel) {
+    // [[time, value], …], or {"$file": "points.json"} holding that array; at most
+    // `budget` of them, checked before any is read.
+    bool points(const QJsonValue &value, const Loc &loc, qsizetype budget, Channel *channel) {
         QJsonValue array = value;
         Loc at = loc;
         if (value.isObject()) {
@@ -615,6 +665,11 @@ private:
             return fail(at, QStringLiteral("expected an array of [time, value] pairs, got %1").arg(jsonType(array)));
         }
         const QJsonArray pairs = array.toArray();
+        if (pairs.size() > budget) {
+            return fail(at, QStringLiteral("more than %1 points in one source").arg(kMaxPoints));
+        }
+        channel->t.reserve(pairs.size());
+        channel->v.reserve(pairs.size());
         for (qsizetype i = 0; i < pairs.size(); ++i) {
             const QJsonArray pair = pairs.at(i).toArray();
             if (!pairs.at(i).isArray() || pair.size() != 2) {
@@ -765,6 +820,8 @@ private:
     QStringList m_libraries;
     qint64 m_anchorMs;
     QString m_kind;
+    QHash<QString, ScenarioData::ParsedFile> *m_files;
+    QHash<QString, std::pair<QVariant, QString>> *m_entries;
 };
 
 QString summarize(const QString &kind, const QVariant &value) {
@@ -854,12 +911,20 @@ QList<ResolvedSource> ScenarioData::resolve(int index, const QJsonObject &scenar
             continue;
         }
         source.kind = m_declared.value(it.key());
-        Resolver resolver(m_roundDir, m_libraries, m_anchorMs, source.kind);
+        Resolver resolver(m_roundDir, m_libraries, m_anchorMs, source.kind, &m_files, &m_entries);
         const std::optional<QVariant> value = resolver.source(it.value(), loc);
         source.origin = resolver.origin;
         if (value) {
             source.value = *value;
-            source.summary = summarize(source.kind, *value);
+            if (resolver.entryKey.isEmpty()) {
+                source.summary = summarize(source.kind, *value);
+            } else {
+                QString &summary = m_entries[resolver.entryKey].second;
+                if (summary.isEmpty()) {
+                    summary = summarize(source.kind, *value);
+                }
+                source.summary = summary;
+            }
         } else {
             source.error = line(source.name, resolver.errorWhere, resolver.error);
         }

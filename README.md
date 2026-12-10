@@ -22,7 +22,13 @@ the one you chose.
    up. Each drawing and pin becomes a numbered note with its own text.
 5. **Another round** or **Build it** writes `feedback.json` and a snapshot of every marked-up
    view, closes the window, and wakes the agent. Closing the window counts as cancelled; your
-   notes so far still reach it, and reopening the round restores them.
+   notes so far still reach it, snapshots and all, and reopening the round restores them.
+
+In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
+through the scenarios, **1**–**4** pick use, draw, pin and erase, **K** keeps the prototype on
+the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
+which), **D** opens the data the scenario feeds, **Ctrl+Z** undoes the last mark, and **Tab**
+reaches Keep and the two ways out.
 
 The file formats are in [skills/protoboard/formats.md](skills/protoboard/formats.md).
 
@@ -141,8 +147,9 @@ build/example/protoboard_example --protoboard example/graph-round
 ```
 
 **Checking a round** without a window: `--protoboard-check` renders every prototype in every
-scenario into `<round>/check/` and exits non-zero if one failed to load or a scenario's data
-was bad. Run it offscreen
+scenario into `<round>/check/`, each once it has stopped changing, and exits non-zero if
+round.json is malformed, one failed to load, or a scenario's data, setup or properties were
+bad. Run it offscreen
 on the GPU renderer, or shader effects drop out:
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check`.
 

@@ -30,10 +30,24 @@ RowLayout {
         placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
         onTextChanged: if (activeFocus) row.store.setText(row.viewKey, row.note.n, text)
         onCommitted: row.store.closeDrawing(row.viewKey)
+        onActiveFocusChanged: {
+            if (activeFocus)
+                row.store.setEditing(row.viewKey, row.note.n)
+            else if (row.store.isEditing(row.viewKey, row.note.n))
+                row.store.setEditing("", 0)
+        }
         Component.onCompleted: {
-            // Deferred: the Repeater puts the row in the scene only after this runs.
-            if (row.store.focusKey === row.viewKey && row.store.focusN === row.note.n && row.note.text === "")
-                Qt.callLater(() => field.forceActiveFocus())
+            // Deferred: the Repeater puts the row in the scene only after this runs. The
+            // request is taken only then, so a row rebuilt before still gets it.
+            if (row.store.wantsFocus(row.viewKey, row.note.n))
+                Qt.callLater(() => {
+                    if (field && row.store.takeFocus(row.viewKey, row.note.n))
+                        field.forceActiveFocus()
+                })
+        }
+        Component.onDestruction: {
+            if (activeFocus && row.store.isEditing(row.viewKey, row.note.n))
+                row.store.setEditing("", 0)
         }
     }
 
@@ -43,6 +57,7 @@ RowLayout {
         implicitHeight: 34
         iconName: "close"
         iconColor: hovered ? Style.danger : Style.faint
+        enabled: !row.review.busy
         tip: qsTr("Remove this note")
         onClicked: row.store.removeNote(row.viewKey, row.note.n)
     }
