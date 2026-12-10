@@ -33,6 +33,13 @@ Item {
         }
     }
 
+    // A prototype given as a type of the host's own modules, "<module URI>.<Type>".
+    function typeComponent(name) {
+        const dot = name.lastIndexOf(".")
+        return dot > 0 ? Qt.createComponent(name.slice(0, dot), name.slice(dot + 1), Component.PreferSynchronous, stage)
+                       : null
+    }
+
     // Why the prototype `id` did not load, or "" when it did (or was not built yet).
     function errorFor(id) {
         for (let i = 0; i < slots.count; ++i) {
@@ -90,6 +97,10 @@ Item {
                 readonly property bool current: modelData.id === stage.protoId
                 property bool built: current
                 property string error: ""
+                // A file of the round, or a type of the host's modules: made once, so the
+                // Loader's sourceComponent never changes under a file it has loaded.
+                readonly property string typeName: slot.modelData.type || ""
+                readonly property Component typeComponent: slot.typeName ? stage.typeComponent(slot.typeName) : null
                 // Whether the prototype declares `scenario`, read once it loads: a
                 // binding testing it would read the property the Binding writes.
                 property bool takesScenario: false
@@ -102,10 +113,19 @@ Item {
                     id: loader
                     anchors.fill: parent
                     active: slot.built
-                    source: active ? stage.review.session.url(slot.modelData.file) : ""
+                    source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
+                    sourceComponent: slot.typeComponent
                     onStatusChanged: {
-                        if (status === Loader.Error)
-                            slot.error = Qt.createComponent(source).errorString()
+                        if (status !== Loader.Error)
+                            return
+                        slot.error = slot.typeName
+                            ? (slot.typeComponent ? slot.typeComponent.errorString()
+                                                  : qsTr("\"%1\" is not <module>.<Type>").arg(slot.typeName))
+                            : Qt.createComponent(source).errorString()
+                    }
+                    Component.onCompleted: {
+                        if (slot.typeName && !slot.typeComponent)
+                            slot.error = qsTr("\"%1\" is not <module>.<Type>").arg(slot.typeName)
                     }
                     onLoaded: slot.takesScenario = "scenario" in item
                 }
@@ -121,7 +141,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 16
                     visible: slot.error.length > 0
-                    text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file).arg(slot.error)
+                    text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file || slot.typeName).arg(slot.error)
                     color: Style.danger
                     font.pixelSize: Style.font
                     font.family: "monospace"

@@ -35,6 +35,7 @@ qt_add_qml_module(protoboard
         qml/ReviewSheet.qml
         qml/ReviewWindow.qml
         qml/ScenarioBar.qml
+        qml/SourcesButton.qml
         qml/Stage.qml
         qml/StageArea.qml
         qml/Store.qml
@@ -44,6 +45,8 @@ qt_add_qml_module(protoboard
     SOURCES
         src/protoboard.hh src/protoboard.cpp
         src/session.hh src/session.cpp
+        src/sourceadapter.hh src/sourceadapter.cpp
+        src/scenariodata.hh src/scenariodata.cpp
 )
 
 target_include_directories(protoboard PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import "Style.js" as Style
 
-// The round's scenarios as chips; a dot marks those this prototype has notes in.
+// The round's scenarios as chips; a dot marks those this prototype has notes in. After
+// them, the data the scenario on show feeds the app, when it feeds any.
 Row {
     id: bar
 
@@ -61,4 +62,6 @@ Row {
             }
         }
     }
+
+    SourcesButton { review: bar.review }
 }

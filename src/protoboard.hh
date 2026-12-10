@@ -1,5 +1,8 @@
 #pragma once
 
+#include "sourceadapter.hh"
+
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -29,5 +32,12 @@ QString roundDir(const QStringList &arguments);
 // there instead of from the compiled module, so editing the reviewer itself needs no
 // rebuild.
 bool open(QQmlApplicationEngine &engine, const QString &dir);
+
+// The same, with the host's data sources, so that a scenario's `sources` in round.json
+// can feed them (see SourceAdapter). The host owns the adapters and keeps them alive
+// until the app exits. Returns false, having logged why, when an adapter is null, is
+// named outside [a-z][a-z0-9-]*, shares its name with another, or lives on another
+// thread than the engine.
+bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources);
 
 }  // namespace protoboard

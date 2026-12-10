@@ -13,7 +13,8 @@ the one you chose.
 1. You ask the agent to design or change part of the UI.
 2. It writes a **round**: a `round.json` and one QML file per prototype, plus the element as
    it is today when there is one, and the **scenarios** to show them in (typical, empty,
-   long text, error…) with fake data for each.
+   long text, error…) with fake data for each: plain values, generated time series, or
+   named data from a library shared by every round.
 3. It checks the round offscreen: every prototype in every scenario rendered to an image it
    looks at itself, so you never get one that fails to load.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
@@ -76,16 +77,72 @@ QML engine with your modules, components and singletons. It needs Qt 6.8 or newe
    `QT_IM_MODULE` (with no input panel in the review window, Qt Virtual Keyboard opens a
    window of its own and takes the focus from every note field).
 
-[example/](example/) is a complete host in about twenty lines with a round to try:
+### Feeding the app's data
+
+A component that takes its data as properties gets it straight from a scenario. Most read
+it from the app instead: a singleton, a model, a history a backend fills. Declare each such
+place once as a **data source**, and a round feeds it by name, without ever touching the
+format the app takes in:
+
+```cpp
+#include <sourceadapter.hh>
+
+// Turns the plain data a round gives into what the app consumes, here the backend's packet.
+class GridPhasesSource : public protoboard::SourceAdapter {
+public:
+    explicit GridPhasesSource(Charging *charging, QObject *parent = nullptr)
+        : SourceAdapter("grid-phases", Kind::Series, /*pulled=*/true, parent), m_charging(charging) {
+        // The graph asks for its history as it is shown; protoboard answers with apply().
+        connect(charging, &Charging::historyRequested, this, &SourceAdapter::requested);
+    }
+    QString apply(const QVariant &series) override {   // [{label, points: [[ms, value], …]}, …]
+        m_charging->onHistoryReply(encodeHistoryPacket(series.toList()));
+        return {};                                     // or why the data was refused
+    }
+    void reset() override { m_charging->clearHistory(); }   // the app with no data yet
+private:
+    Charging *m_charging;
+};
+
+// in main.cpp's review branch, with the singleton instances the app's QML sees:
+auto *charging = engine.singletonInstance<Charging *>("Tesla", "Charging");
+auto *car = engine.singletonInstance<Car *>("Tesla", "Car");
+return protoboard::open(engine, round, {
+    new GridPhasesSource(charging, &engine),
+    new protoboard::PropertySource("car", car, &engine),   // a record written into properties
+}) ? QGuiApplication::exec() : 1;
+```
+
+The kinds are `series` (time–value channels), `record` (fields) and `list` (rows).
+`PropertySource` is the whole adapter for an object with writable properties. A round's
+scenarios then say only what to show:
+
+```json
+"sources": {
+    "grid-phases": { "$use": "evening-load" },
+    "car": { "Gear": "P", "BatteryLevel": 72 }
+}
+```
+
+with `evening-load` written once in the project's data library, `.protoboard/data/`, and
+series generated from a line each (noise, steps, ramps, spikes, on/off cycles) at times
+relative to now. [formats.md](skills/protoboard/formats.md#data-sources) has it all; note the
+sources in the project's `CLAUDE.md` so the agent knows them.
+
+[example/](example/) is a complete host with rounds to try: `round` feeds a tile through
+its properties; `graph-round` and `peak-round` show two elements reading one singleton,
+`PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`:
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit>   # builds the example when top-level
 cmake --build build
 build/example/protoboard_example --protoboard example/round
+build/example/protoboard_example --protoboard example/graph-round
 ```
 
 **Checking a round** without a window: `--protoboard-check` renders every prototype in every
-scenario into `<round>/check/` and exits non-zero if one failed to load. Run it offscreen
+scenario into `<round>/check/` and exits non-zero if one failed to load or a scenario's data
+was bad. Run it offscreen
 on the GPU renderer, or shader effects drop out:
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check`.
 

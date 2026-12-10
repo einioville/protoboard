@@ -1,0 +1,10 @@
+{
+    "kind": "series",
+    "description": "The oven holding its temperature: its element switching on and off on L1.",
+    "value": [
+        { "label": "L1", "from": "-1h", "step": "30s", "gen": "cycle", "on": "4m", "off": "3m", "low": 150, "high": 2150,
+          "add": [{ "gen": "noise", "base": 0, "spread": 40 }] },
+        { "label": "L2", "from": "-1h", "step": "30s", "gen": "noise", "base": 120, "spread": 30 },
+        { "label": "L3", "from": "-1h", "step": "30s", "gen": "noise", "base": 80, "spread": 20 }
+    ]
+}

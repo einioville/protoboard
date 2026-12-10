@@ -1,0 +1,10 @@
+{
+    "kind": "series",
+    "description": "A quiet hour: the fridge cycling on L1, standby elsewhere.",
+    "value": [
+        { "label": "L1", "from": "-1h", "step": "1m", "gen": "noise", "base": 90, "spread": 15,
+          "add": [{ "gen": "cycle", "on": "8m", "off": "17m", "low": 0, "high": 110 }] },
+        { "label": "L2", "from": "-1h", "step": "1m", "gen": "noise", "base": 60, "spread": 10 },
+        { "label": "L3", "from": "-1h", "step": "1m", "gen": "noise", "base": 45, "spread": 10 }
+    ]
+}

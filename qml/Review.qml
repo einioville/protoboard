@@ -72,6 +72,15 @@ QtObject {
             show(prototypes[(i + by + prototypes.length) % prototypes.length].id, scenarioId)
     }
 
+    // Puts a view on the stage. A new scenario's data goes into the host's sources first,
+    // so whatever the switch creates (a prototype, the setup file) reads that data.
+    function select(nextProto, nextScenario) {
+        if (nextScenario !== scenarioId)
+            session.showScenario(nextScenario)
+        protoId = nextProto
+        scenarioId = nextScenario
+    }
+
     // Shows another view, snapshotting the one left first if its notes changed.
     function show(nextProto, nextScenario) {
         if (busy || (nextProto === protoId && nextScenario === scenarioId))
@@ -79,8 +88,7 @@ QtObject {
         const leaving = viewKey
         const go = () => {
             store.closeDrawing(leaving)
-            protoId = nextProto
-            scenarioId = nextScenario
+            select(nextProto, nextScenario)
         }
         if (stage && store.views[leaving] && store.views[leaving].length > 0 && store.isDirty(leaving)) {
             busy = true
@@ -112,8 +120,7 @@ QtObject {
             const k = queue.shift()
             busyText = qsTr("Saving snapshots %1 / %2").arg(total - queue.length).arg(total)
             const parts = k.split("|")
-            protoId = parts[0]
-            scenarioId = parts[1]
+            select(parts[0], parts[1])
             settle.then = () => stage.snapshot(session.snapshotPath(store.snapshotName(k)), () => {
                 store.markSnapped(k)
                 next()
@@ -124,7 +131,8 @@ QtObject {
     }
 
     // Renders every prototype in every scenario into check/, so the agent can look at
-    // each before a review, then reports which did not load and ends the app.
+    // each before a review, then reports which did not load or had bad data, and ends
+    // the app.
     function check() {
         busy = true
         const queue = []
@@ -143,12 +151,12 @@ QtObject {
             }
             const view = queue.shift()
             busyText = qsTr("Checking %1 / %2").arg(total - queue.length).arg(total)
-            protoId = view[0]
-            scenarioId = view[1]
+            select(view[0], view[1])
             settle.interval = 1500
             settle.then = () => {
                 const path = session.checkPath(store.snapshotName(store.key(view[0], view[1])))
-                const error = stage.errorFor(view[0])
+                const error = [stage.errorFor(view[0]), session.sourceErrors(view[1])]
+                    .filter(e => e.length > 0).join("\n")
                 stage.snapshot(path, () => {
                     views.push({ prototype: view[0], scenario: view[1], image: path, error: error })
                     next()
