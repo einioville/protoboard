@@ -1,0 +1,19 @@
+{
+    "format": "protoboard-round/1",
+    "title": "Peak tile",
+    "round": 1,
+    "brief": "Another element on the same PowerHistory: the same named data as the graph's round, reused from the library with nothing copied.",
+    "canvas": { "width": 240, "height": 140, "background": "#101216" },
+    "scenarios": [
+        { "id": "quiet", "label": "Quiet",
+          "sources": { "grid-phases": { "$use": "quiet" }, "meter": { "$use": "meter-home" } } },
+        { "id": "evening", "label": "Evening",
+          "sources": { "grid-phases": { "$use": "evening-load" }, "meter": { "$use": "meter-home" } } },
+        { "id": "oven", "label": "Oven",
+          "sources": { "grid-phases": { "$use": "oven-cycle" }, "meter": { "$use": "meter-home" } } }
+    ],
+    "prototypes": [
+        { "id": "current", "label": "Current", "baseline": true, "type": "Demo.PowerPeak",
+          "summary": "The tile as the app has it: the hour's highest phase draw, amber near the fuse." }
+    ]
+}

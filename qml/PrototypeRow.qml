@@ -14,6 +14,7 @@ AbstractButton {
     readonly property bool current: review.protoId === proto.id
     readonly property int noteCount: {
         review.store.rev
+        review.store.protoRev
         return review.store.noteCount(proto.id)
     }
 
@@ -22,8 +23,9 @@ AbstractButton {
     focusPolicy: Qt.NoFocus
     onClicked: review.show(proto.id, review.scenarioId)
 
-    ToolTip.visible: hovered && !!proto.summary
-    ToolTip.text: proto.summary || ""
+    Accessible.name: (proto.label || proto.id) + (noteCount > 0 ? ", " + noteText.text : "")
+    ToolTip.visible: hovered
+    ToolTip.text: (proto.summary ? proto.summary + "\n" : "") + qsTr("PgUp / PgDn step through the prototypes")
     ToolTip.delay: 600
 
     background: Rectangle {
@@ -57,6 +59,7 @@ AbstractButton {
             elide: Text.ElideRight
         }
         Text {
+            id: noteText
             visible: row.noteCount > 0
             text: row.noteCount === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(row.noteCount)
             color: Style.accent

@@ -11,7 +11,7 @@ ApplicationWindow {
     id: win
 
     required property var session
-    readonly property Review review: Review { session: win.session }
+    readonly property Review review: Review { session: win.session; window: win }
     readonly property bool typing: activeFocusItem !== null && ("cursorPosition" in activeFocusItem)
 
     width: 1600
@@ -39,7 +39,17 @@ ApplicationWindow {
         light: Style.hover
     }
 
-    onClosing: review.cancel()
+    // The window stays until the review has written its answer (Review.cancel()), which
+    // then ends the app.
+    onClosing: close => {
+        if (win.review.finished || win.session.checking) {
+            if (win.session.checking)
+                win.review.cancel()
+            return
+        }
+        close.accepted = false
+        win.review.cancel()
+    }
 
     Component.onCompleted: {
         review.stage = stages.primary
@@ -49,7 +59,7 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: !win.typing
+        enabled: !win.typing && !win.review.busy
         onActivated: win.review.store.undo(win.review.viewKey)
     }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.review.mode = "use" }
@@ -58,6 +68,13 @@ ApplicationWindow {
     Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.review.mode = "erase" }
     Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.review.step(1) }
     Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.review.step(-1) }
+    Shortcut { sequence: "Ctrl+PgDown"; onActivated: win.review.stepScenario(1) }
+    Shortcut { sequence: "Ctrl+PgUp"; onActivated: win.review.stepScenario(-1) }
+    Shortcut { sequence: "K"; enabled: !win.typing; onActivated: win.review.toggleKeep() }
+    Shortcut { sequence: "C"; enabled: !win.typing; onActivated: win.review.toggleCompare() }
+    Shortcut { sequence: "Shift+PgDown"; enabled: !win.typing; onActivated: win.review.stepCompare(1) }
+    Shortcut { sequence: "Shift+PgUp"; enabled: !win.typing; onActivated: win.review.stepCompare(-1) }
+    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: win.review.dataToggled() }
     Shortcut {
         sequence: "Esc"
         onActivated: win.typing ? win.contentItem.forceActiveFocus() : win.review.mode = "use"
@@ -77,16 +94,21 @@ ApplicationWindow {
                 Layout.margins: 14
                 spacing: 10
 
-                ScenarioBar { review: win.review }
-                Item { Layout.fillWidth: true }
+                ScenarioBar {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    review: win.review
+                }
                 IconButton {
+                    Layout.alignment: Qt.AlignTop
                     iconName: "compare"
-                    tip: qsTr("Side by side")
+                    tip: qsTr("Side by side (C)")
                     checkable: true
                     checked: win.review.comparing
                     onClicked: win.review.toggleCompare()
                 }
                 IconButton {
+                    Layout.alignment: Qt.AlignTop
                     iconName: "fit"
                     tip: win.review.fit ? qsTr("Show at 100 %") : qsTr("Fit to the window")
                     checkable: true
@@ -111,6 +133,43 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     review: win.review
+                }
+            }
+
+            // What went wrong that the reviewer should know, until dismissed.
+            Rectangle {
+                readonly property string message: win.review.problem
+                    || (win.review.store.saveError ? qsTr("The draft could not be saved (%1); closing the window may lose notes.").arg(win.review.store.saveError) : "")
+                Layout.fillWidth: true
+                Layout.margins: 14
+                Layout.topMargin: 0
+                visible: message.length > 0
+                implicitHeight: problemText.implicitHeight + 20
+                radius: Style.smallRadius
+                color: Style.raised
+                border.color: Style.danger
+
+                Text {
+                    id: problemText
+                    anchors.left: parent.left
+                    anchors.right: dismiss.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 12
+                    text: parent.message
+                    color: Style.danger
+                    font.pixelSize: Style.font
+                    wrapMode: Text.Wrap
+                }
+                IconButton {
+                    id: dismiss
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    visible: win.review.problem.length > 0
+                    iconName: "close"
+                    tip: qsTr("Dismiss")
+                    onClicked: win.review.problem = ""
                 }
             }
         }

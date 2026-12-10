@@ -15,10 +15,6 @@ ScrollView {
         store.rev
         return store.notes(review.viewKey)
     }
-    readonly property bool kept: {
-        store.rev
-        return store.proto(review.protoId).selected
-    }
 
     contentWidth: availableWidth
     clip: true

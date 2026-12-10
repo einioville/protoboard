@@ -1,15 +1,20 @@
 import QtQuick
 import Demo
 
+// The tile's properties on a root of its own, since this one shows `warning` its own way:
+// a level bar along the bottom edge instead of the amber value.
 Item {
-    property var scenario: ({})
+    property string title
+    property string value
+    property string unit
+    property bool warning
 
     StatusTile {
         id: tile
-        anchors.centerIn: parent
-        title: parent.scenario.title || ""
-        value: parent.scenario.value || ""
-        unit: parent.scenario.unit || ""
+        anchors.fill: parent
+        title: parent.title
+        value: parent.value
+        unit: parent.unit
         clip: true
 
         Rectangle {

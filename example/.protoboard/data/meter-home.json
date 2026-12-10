@@ -1,0 +1,5 @@
+{
+    "kind": "record",
+    "description": "The meter at home: a 16 A main fuse, 3680 W per phase.",
+    "value": { "site": "Home", "fuseLimit": 3680 }
+}

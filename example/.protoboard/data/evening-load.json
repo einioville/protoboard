@@ -1,0 +1,12 @@
+{
+    "kind": "series",
+    "description": "A weekday evening: a kettle and then the hob on L1, the dishwasher heating on L2.",
+    "value": [
+        { "label": "L1", "from": "-1h", "step": "1m", "gen": "noise", "base": 450, "spread": 120,
+          "add": [{ "gen": "spike", "at": "-44m", "for": "3m", "by": 2150 },
+                  { "gen": "steps", "base": 0, "changes": [["-30m", 900], ["-12m", 0]] }] },
+        { "label": "L2", "from": "-1h", "step": "1m", "gen": "noise", "base": 300, "spread": 80,
+          "add": [{ "gen": "steps", "base": 0, "changes": [["-25m", 1800], ["-10m", 0]] }] },
+        { "label": "L3", "from": "-1h", "step": "1m", "gen": "noise", "base": 250, "spread": 60 }
+    ]
+}

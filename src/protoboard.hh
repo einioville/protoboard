@@ -1,5 +1,8 @@
 #pragma once
 
+#include "sourceadapter.hh"
+
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -23,11 +26,19 @@ QString roundDir(const QStringList &arguments);
 //
 // With `--protoboard-check` among the app's arguments it reviews nothing: it renders
 // every prototype in every scenario into `dir`/check/, writes check.json, and exits 0
-// when all of them loaded, 1 otherwise.
+// when round.json was good and every view loaded with good data, 1 otherwise.
 //
 // $PROTOBOARD_QML_DIR, pointing at a checkout's qml/ folder, loads the review window from
 // there instead of from the compiled module, so editing the reviewer itself needs no
 // rebuild.
 bool open(QQmlApplicationEngine &engine, const QString &dir);
+
+// The same, with the host's data sources, so that a scenario's `sources` in round.json
+// can feed them (see SourceAdapter). The host owns the adapters and keeps them alive
+// until the app exits. Returns false, having logged why, when an adapter is null, is
+// named outside [a-z][a-z0-9-]*, shares its name with another, or lives on another
+// thread than the engine, and when a PropertySource has no object or one on another
+// thread.
+bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources);
 
 }  // namespace protoboard

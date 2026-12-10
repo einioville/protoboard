@@ -13,19 +13,24 @@ writing your first round.
 ## 0. Find the host's setup
 
 The project's own notes on protoboard (a project skill or its `CLAUDE.md`) say how to build
-the app with protoboard, the command that starts a round, where rounds live, how to feed
-the app's data, and what to do after a build. Follow them over the defaults here. If the
+the app with protoboard, the command that starts a round, where rounds live, the app's
+data sources, and what to do after a build. Follow them over the defaults here. If the
 app has no protoboard yet, the integration takes a few lines: [../../README.md](../../README.md),
 *Adding protoboard to an app*. Offer it, then continue.
 
-Done when you know the build command, the launch command, and the rounds folder.
+Done when you know the build command, the launch command, the rounds folder, and the data
+sources the host declares (the adapters its `main.cpp` passes to `protoboard::open()`).
 
 ## 1. Know the element
 
 Read the element's code and every place it is used. Write down:
 
 - the **canvas**: its size where it lives (in a layout, compute it), and what it sits on;
-- the **data** it shows and where that comes from (properties, singletons, models);
+- the **data** it shows and where that comes from (properties, singletons, models). For
+  data from singletons or models, find the **source** the host declares for each. When
+  one is missing, add its adapter to the host once, in C++ (README: *Feeding the app's
+  data*), and add it to the project's notes; never rebuild the app's data format inside
+  a round;
 - the **scenarios** that matter: typical, empty or missing data, extremes (long text, big and
   small numbers), and its distinct states (loading, error, charging, playing…).
 
@@ -37,13 +42,20 @@ One folder per round: `<rounds>/<element-slug>/round-<n>/`, so earlier feedback 
 
 - **Current.** When the element exists, the first prototype is the element as the app uses
   it (`"baseline": true`), built from the real component, not a copy, so it shows what
-  changes.
+  changes. `"type": "<Module>.<Component>"` loads it straight from the app's module.
 - **Prototypes.** Each one makes a different design choice (layout, emphasis, density,
   interaction), not a tweak of another. Three to five in a first round; two or three when
   the brief is narrow; in later rounds, variations on what was kept. Name each by its
   choice and give it a one-line `summary` that says what it tries.
-- **Scenarios.** Every scenario from step 1. Feed data through `scenario.data` and a
-  prototype's `property var scenario`, or a `setup` file for data from singletons.
+- **Scenarios.** Every scenario from step 1, with data in [formats.md](formats.md#data-sources):
+  `sources` for the host's data sources, `properties` for what the element takes as
+  properties (every prototype declares the same ones as the current version, which then
+  needs no wrapper file; a `required` one still needs a wrapper), `data` for a prototype's
+  `property var scenario`, and a `setup` file only for what none of these covers. Before writing data, look in the data
+  library (`.protoboard/data/`) and use an entry that fits by name (`{"$use": "…"}`, with
+  `set` or `add` for an edge case). Write new data with generators, not long point lists,
+  and put any that another round or element could use into the library, named for what it
+  shows.
 - **Files.** A prototype is plain QML importing the app's modules. New parts go in the
   round folder beside it, named in PascalCase, and are used by name.
 - **Brief.** `brief` says what the user asked and, from round 2 on, what changed in answer
@@ -60,8 +72,10 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --prot
 ```
 
 It renders every prototype in every scenario into `<round>/check/` and exits 1 if any
-failed to load, with the error on stdout. Fix what failed. Then look at every render
-yourself and judge it as the user will: clipped or overlapping text, wrong data, empty
+failed to load or a scenario's data was bad (each error names the scenario, the source and
+the place in the file), with the errors on stdout. Fix what failed. Then look at every render
+yourself and judge it as the user will (one caught still loading needs a `settle` on its
+prototype): clipped or overlapping text, wrong data, empty
 areas, something that does not match its summary. Warnings on stdout that name a round
 file are bugs too. Fix and check again.
 

@@ -17,6 +17,9 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         rightPadding: 4
         text: qsTr("Compare with")
+        ToolTip.visible: hoverArea.hovered
+        ToolTip.text: qsTr("Shift+PgUp / Shift+PgDn step through them")
+        HoverHandler { id: hoverArea }
         color: Style.dim
         font.pixelSize: Style.smallFont
     }
