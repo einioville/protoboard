@@ -10,15 +10,17 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   data/<name>.json      data entries only this round uses, if any (agent)
   scenarios/…           scenario setup files, if any (agent)
   review-draft.json     the reviewer's work so far, restored on reopening (protoboard)
-  review-recovered-<n>/ a draft that could not be used, moved aside with the feedback.json
-                        and feedback/ it went with, or a copy of one with notes on ids the
-                        round no longer has (protoboard; the review goes on without them)
+  review-recovered-<n>/ a draft that could not be used, moved aside with the feedback.json,
+                        feedback/ and captures/ it went with, or a copy of one with notes on ids
+                        the round no longer has (protoboard; the review goes on without them)
   review.lock           held while a review window has the round open; a second window on
                         it does not start (protoboard)
   check.lock            the same for a check: a second check of the round exits 1 and
                         leaves the running one's check/ and check.json alone (protoboard)
   feedback.json         the review's outcome (protoboard, on submit or close)
-  feedback/*.png        a snapshot per view with notes (protoboard)
+  feedback/*.png        an image per note (protoboard, on submit or close)
+  captures/             what the notes were made on: the prototype at that moment, as a state
+                        (.json) and a picture without the note (.png) (protoboard)
   check.json, check/    a check's renders and errors (protoboard, check mode)
 
 <project>/.protoboard/data/<name>.json   the data library, shared by every round (agent)
@@ -73,7 +75,7 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   With no scenarios there is one, `default`.
 - `prototypes`: shown in this order. `baseline: true` marks the element as the app has it
   today; it is listed with a dot, the others get the letters A, B, C… The `id` names the
-  prototype in `feedback.json` and in snapshot names. A prototype is a `file` of the round,
+  prototype in `feedback.json` and in image names. A prototype is a `file` of the round,
   or a `type` of the host's own QML modules, `"<module URI>.<Type>"`, so the current
   version needs no file at all; it has one or the other.
 - **Ids** of prototypes and of scenarios are letters and digits with single `-` or `_`
@@ -82,8 +84,8 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   with neither `file` nor `type` does not open: the window and the check say what is
   wrong, where.
 - `settle`: on the round or on a prototype (which wins), the least time in milliseconds
-  a view takes before it is rendered for a check or snapshotted on submit, for content
-  that arrives after a pause (a loading timer, a slow reply). See [check.json](#checkjson).
+  a view takes before it is rendered for a check, for content that arrives after a pause
+  (a loading timer, a slow reply). See [check.json](#checkjson).
 - A prototype file is ordinary QML loaded from disk in the host's own engine: it imports the
   host's modules (and so its singletons and components), and QML files beside it in the round
   folder are available to it by name, so a prototype can be split into parts.
@@ -179,7 +181,7 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
 
 ```json
 {
-    "format": "protoboard-feedback/1",
+    "format": "protoboard-feedback/2",
     "title": "Home car card",
     "round": 1,
     "decision": "another-round",
@@ -191,10 +193,11 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
             "views": [
                 {
                     "scenario": "parked",
-                    "image": "feedback/current--parked.png",
                     "notes": [
-                        { "n": 1, "kind": "pin", "text": "Battery bar could be thicker", "at": [330, 38] },
-                        { "n": 2, "kind": "drawing", "text": "Merge these", "box": [425, 400, 190, 56], "color": "#ff4f5e" }
+                        { "n": 1, "kind": "pin", "text": "Battery bar could be thicker", "at": [330, 38],
+                          "image": "feedback/current--parked--1.png", "state": "captures/current--parked--1.json" },
+                        { "n": 2, "kind": "drawing", "text": "Merge these", "box": [425, 400, 190, 56], "color": "#ff4f5e",
+                          "image": "feedback/current--parked--2.png", "state": "captures/current--parked--2.json" }
                     ]
                 }
             ]
@@ -206,13 +209,34 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
 - `decision`: `another-round` (make new prototypes from what was kept and said), `build` (put
   what was kept into the app), or `cancelled` (the window was closed: the notes so far, no
   decision). At least one prototype is `selected` when the decision is `build`.
-- `views`: only the scenarios with notes. `image` is the prototype in that scenario with the
-  notes drawn on it, at canvas size, taken as the reviewer left it (a turned 3D view, an open
-  page); it is empty if no snapshot could be saved. A closed window snapshots each changed
-  view before it writes `cancelled`, as a submit does.
-- `notes`: numbered as on the image. A pin's `at` is its spot; a drawing's `box` is
-  `[x, y, width, height]` round its strokes, both in canvas pixels. A drawing may carry no
-  text: the strokes are the note (a circle round something, an arrow, a crossed-out part).
+- `views`: only the scenarios with notes.
+- `notes`: a pin's `at` is its spot; a drawing's `box` is `[x, y, width, height]` round its
+  strokes, both in canvas pixels. A drawing may carry no text: the strokes are the note (a
+  circle round something, an arrow, a crossed-out part).
+- `image`: the prototype with that one note on it, at canvas size, as it was when the
+  reviewer began the note (a turned 3D view, an open page), so notes of one view may show it
+  in different states. Empty if it could not be saved.
+- `state`: the state the image shows (below). Notes made on the same picture share one.
+
+### State
+
+What the prototype's properties were when a note was begun, for what the image does not
+tell: the camera's angle, the page, the scroll position. A line to an object, so look up what
+you need (`grep '"camera"'`) rather than read it whole:
+
+```json
+{"format":"protoboard-state/1","objects":{
+"":{"page":2,"width":625},
+"car":{"pitch":12.5,"yaw":141.2,"zoom":1.4},
+"car/QQuick3DViewport/camera":{"position":[0,0,420]}
+}}
+```
+
+- An object's path is from the prototype's root (`""`): its `id` where it has one, else its
+  type, `[i]` for a delegate at that index, `#2` for the second of a name.
+- Every writable property is there, as numbers, strings, `[x, y, z]` for vectors, a colour as
+  `#aarrggbb`, a reference to another object as `{"$object": "<path>"}`. State kept elsewhere
+  is not: in a singleton, a C++ item's own members, a JavaScript variable.
 
 ## check.json
 

@@ -27,7 +27,7 @@ Rectangle {
                 { mode: "use", tip: qsTr("Use the component (1)") },
                 { mode: "draw", tip: qsTr("Draw on it (2)") },
                 { mode: "pin", tip: qsTr("Drop a numbered pin (3)") },
-                { mode: "erase", tip: qsTr("Erase strokes and pins (4)") }
+                { mode: "erase", tip: qsTr("Erase from the note on show (4)") }
             ]
 
             IconButton {
@@ -115,9 +115,9 @@ Rectangle {
 
         IconButton {
             iconName: "undo"
-            tip: qsTr("Undo (Ctrl+Z)")
-            enabled: { tools.review.store.rev; return !tools.review.busy && tools.review.store.canUndo(tools.review.viewKey) }
-            onClicked: tools.review.store.undo(tools.review.viewKey)
+            tip: qsTr("Undo the last mark of the note on show (Ctrl+Z)")
+            enabled: !tools.review.busy && tools.review.store.shown !== null
+            onClicked: tools.review.store.undo()
         }
     }
 }

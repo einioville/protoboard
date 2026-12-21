@@ -6,7 +6,7 @@ your own app**, and you keep the ones worth pursuing, draw on them, pin numbered
 comment. Your answer goes back to the agent as files, and it makes another round or builds
 the one you chose.
 
-![The review window: two prototypes side by side, notes in the sheet on the right](docs/review-window.png)
+![The review window: two prototypes side by side, a note on show, the notes in the sheet on the right](docs/review-window.png)
 
 ## How a round goes
 
@@ -19,16 +19,19 @@ the one you chose.
    looks at itself, so you never get one that fails to load.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
    (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them
-   up. Each drawing and pin becomes a numbered note with its own text.
-5. **Another round** or **Build it** writes `feedback.json` and a snapshot of every marked-up
-   view, closes the window, and wakes the agent. Closing the window counts as cancelled; your
-   notes so far still reach it, snapshots and all, and reopening the round restores them.
+   up. Each drawing and pin becomes a numbered note with its own text, made on the prototype
+   as it was at that moment: a turned 3D scene, an open page. The stage shows a note only
+   while you make it; click it in the sheet to bring it back, with the prototype in that
+   state, and go on from there by using it.
+5. **Another round** or **Build it** writes `feedback.json` and an image of every note, closes
+   the window, and wakes the agent. Closing the window counts as cancelled; your notes so far
+   still reach it, images and all, and reopening the round restores them.
 
 In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
 through the scenarios, **1**–**4** pick use, draw, pin and erase, **K** keeps the prototype on
 the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
-which), **D** opens the data the scenario feeds, **Ctrl+Z** undoes the last mark, and **Tab**
-reaches Keep and the two ways out.
+which), **D** opens the data the scenario feeds, **Enter** finishes a note, **Ctrl+Z** undoes
+the last mark of the note on show, and **Tab** reaches Keep and the two ways out.
 
 The file formats are in [skills/protoboard/formats.md](skills/protoboard/formats.md).
 
@@ -137,7 +140,8 @@ sources in the project's `CLAUDE.md` so the agent knows them.
 
 [example/](example/) is a complete host with rounds to try: `round` feeds a tile through
 its properties; `graph-round` and `peak-round` show two elements reading one singleton,
-`PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`:
+`PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`;
+`scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit):
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit>   # builds the example when top-level

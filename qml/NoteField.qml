@@ -8,6 +8,8 @@ TextArea {
     id: field
 
     signal committed()
+    // The field of the note on show.
+    property bool marked: false
 
     wrapMode: TextEdit.Wrap
     color: Style.text
@@ -33,6 +35,6 @@ TextArea {
     background: Rectangle {
         radius: Style.smallRadius
         color: Style.raised
-        border.color: field.activeFocus ? Style.accent : Style.line
+        border.color: field.activeFocus || field.marked ? Style.accent : Style.line
     }
 }

@@ -1,5 +1,6 @@
 #include "session.hh"
 
+#include "noteimage.hh"
 #include "sourceadapter.hh"
 
 #include <QCoreApplication>
@@ -27,7 +28,8 @@ constexpr auto kDraftFile = "review-draft.json";
 constexpr auto kLockFile = "review.lock";
 constexpr auto kCheckLockFile = "check.lock";
 constexpr auto kFeedbackFile = "feedback.json";
-constexpr auto kSnapshotDir = "feedback";
+constexpr auto kImageDir = "feedback";
+constexpr auto kCaptureDir = "captures";
 constexpr auto kCheckFile = "check.json";
 constexpr auto kCheckDir = "check";
 
@@ -157,7 +159,7 @@ QString checkDraft(const QJsonObject &draft) {
         }
         return true;
     };
-    for (const char *key : {"protos", "views", "viewRevs", "snapRevs"}) {
+    for (const char *key : {"protos", "views"}) {
         const QJsonValue v = draft.value(QLatin1String(key));
         if (!v.isUndefined() && !v.isObject()) {
             return QStringLiteral("its \"%1\" is not an object").arg(QLatin1String(key));
@@ -188,8 +190,13 @@ QString checkDraft(const QJsonObject &draft) {
                 || (color.isObject() && color.toObject().value(QStringLiteral("r")).isDouble()
                     && color.toObject().value(QStringLiteral("g")).isDouble()
                     && color.toObject().value(QStringLiteral("b")).isDouble());
+            // Its capture names files; one that could not be written is "", and a note from
+            // before there were captures has none.
+            static const QRegularExpression capturePattern(QStringLiteral("\\A[A-Za-z0-9_-]*\\z"));
+            const QJsonValue capture = note.value(QStringLiteral("capture"));
             bool good = value.isObject() && note.value(QStringLiteral("n")).isDouble()
-                && note.value(QStringLiteral("text")).isString() && colorGood;
+                && note.value(QStringLiteral("text")).isString() && colorGood
+                && (capture.isUndefined() || (capture.isString() && capturePattern.match(capture.toString()).hasMatch()));
             if (good && kind == QLatin1String("pin")) {
                 good = note.value(QStringLiteral("x")).isDouble() && note.value(QStringLiteral("y")).isDouble();
             } else if (good && kind == QLatin1String("drawing")) {
@@ -205,14 +212,6 @@ QString checkDraft(const QJsonObject &draft) {
             }
             if (!good) {
                 return QStringLiteral("a note of view \"%1\" in it is not a pin or a drawing").arg(it.key());
-            }
-        }
-    }
-    for (const char *key : {"viewRevs", "snapRevs"}) {
-        const QJsonObject revs = draft.value(QLatin1String(key)).toObject();
-        for (auto it = revs.begin(); it != revs.end(); ++it) {
-            if (!it.value().isDouble()) {
-                return QStringLiteral("its \"%1\" are not numbers").arg(QLatin1String(key));
             }
         }
     }
@@ -269,13 +268,11 @@ QVariantMap withoutOrphans(QVariantMap draft, const QJsonObject &round) {
             keys.insert(id + QLatin1Char('|') + scenario);
         }
     }
-    for (const char *byView : {"views", "viewRevs", "snapRevs"}) {
-        QVariantMap map = draft.value(QLatin1String(byView)).toMap();
-        for (auto it = map.begin(); it != map.end();) {
-            it = keys.contains(it.key()) ? std::next(it) : map.erase(it);
-        }
-        draft.insert(QLatin1String(byView), map);
+    QVariantMap views = draft.value(QStringLiteral("views")).toMap();
+    for (auto it = views.begin(); it != views.end();) {
+        it = keys.contains(it.key()) ? std::next(it) : views.erase(it);
     }
+    draft.insert(QStringLiteral("views"), views);
     QVariantMap protos = draft.value(QStringLiteral("protos")).toMap();
     for (auto it = protos.begin(); it != protos.end();) {
         it = protoIds.contains(it.key()) ? std::next(it) : protos.erase(it);
@@ -317,19 +314,19 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
                 if (failure.isEmpty()) {
                     failure = checkDraft(draft);
                 }
-                const QString everything = QStringLiteral("%1, %2 and %3/").arg(QString::fromLatin1(kDraftFile),
-                                                                                QString::fromLatin1(kFeedbackFile),
-                                                                                QString::fromLatin1(kSnapshotDir));
+                const QString everything = QStringLiteral("%1, %2, %3/ and %4/")
+                                               .arg(QString::fromLatin1(kDraftFile), QString::fromLatin1(kFeedbackFile),
+                                                    QString::fromLatin1(kImageDir), QString::fromLatin1(kCaptureDir));
                 if (failure.isEmpty()) {
                     m_draft = draft.toVariantMap();
                     draftKept = true;
                     // Notes on views the round no longer has (an id renamed since) could not
-                    // be shown or sent: a copy of the draft and its snapshots keeps them.
+                    // be shown or sent: a copy of the draft and its images keeps them.
                     if (const QStringList orphans = orphansOf(m_draft, round); !orphans.isEmpty()) {
                         if (QString folder, copied = setAside(&folder, false); copied.isEmpty()) {
                             m_draft = withoutOrphans(m_draft, round);
                             m_draftNotice = QStringLiteral("The saved draft has notes on %1, which this round no longer has; "
-                                                           "a copy of it and its snapshots is in %2/, and the rest is restored.")
+                                                           "a copy of it and its images is in %2/, and the rest is restored.")
                                                 .arg(orphans.join(QStringLiteral(", ")), folder);
                         } else {
                             m_error = QStringLiteral("The saved draft has notes on %1, which this round no longer has, and it "
@@ -352,11 +349,12 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
             }
             if (m_error.isEmpty()) {
                 // A feedback.json from an earlier review of this round would read as this
-                // one's answer to whoever waits for the app to exit. Its snapshots stay
-                // with a draft, which says which of them still show its notes.
+                // one's answer to whoever waits for the app to exit. What its notes were made
+                // on stays with the draft that has them.
                 QFile::remove(m_dir.filePath(kFeedbackFile));
                 if (!draftKept) {
-                    QDir(m_dir.filePath(kSnapshotDir)).removeRecursively();
+                    QDir(m_dir.filePath(kImageDir)).removeRecursively();
+                    QDir(m_dir.filePath(kCaptureDir)).removeRecursively();
                 }
             }
         }
@@ -387,13 +385,79 @@ QUrl Session::url(const QString &relative) const {
     return QUrl::fromLocalFile(m_dir.absoluteFilePath(relative));
 }
 
-QString Session::snapshotPath(const QString &name) const {
-    m_dir.mkpath(kSnapshotDir);
-    return m_dir.absoluteFilePath(QStringLiteral("%1/%2.png").arg(kSnapshotDir, name));
+QString Session::capture(QObject *prototype, const QString &view) {
+    if (!m_error.isEmpty() || m_checking || !m_dir.mkpath(kCaptureDir)) {
+        return {};
+    }
+    // One still being restored would go on writing into what is captured now.
+    m_state.forget();
+    keepCapture();
+    // A name no file has yet, a leftover of a removed note's included.
+    QString name;
+    for (int i = 1; name.isEmpty() || QFile::exists(statePath(name)); ++i) {
+        name = QStringLiteral("%1--%2").arg(view).arg(i);
+    }
+    m_captured = {name, UiState::capture(prototype)};
+    return name;
 }
 
-bool Session::hasSnapshot(const QString &name) const {
-    return QFile::exists(m_dir.absoluteFilePath(QStringLiteral("%1/%2.png").arg(kSnapshotDir, name)));
+void Session::keepCapture() {
+    if (m_captured.first.isEmpty()) {
+        return;
+    }
+    // Not writeFile(): that waits for the disk, for seconds when it is busy, with the reviewer
+    // drawing. This file replaces none, so nothing is lost if it is cut short.
+    QFile file(statePath(m_captured.first));
+    if (!file.open(QIODevice::WriteOnly) || file.write(UiState::toText(m_captured.second)) < 0) {
+        qWarning("protoboard: cannot write %s: %s", qPrintable(file.fileName()), qPrintable(file.errorString()));
+        file.remove();
+    }
+    m_captured = {};
+}
+
+QString Session::statePath(const QString &capture) const {
+    return m_dir.absoluteFilePath(QStringLiteral("%1/%2.json").arg(kCaptureDir, capture));
+}
+
+QString Session::picturePath(const QString &capture) const {
+    return m_dir.absoluteFilePath(QStringLiteral("%1/%2.png").arg(kCaptureDir, capture));
+}
+
+QUrl Session::pictureUrl(const QString &capture) const {
+    return QUrl::fromLocalFile(picturePath(capture));
+}
+
+bool Session::hasCapture(const QString &capture) const {
+    return QFile::exists(picturePath(capture)) && QFile::exists(statePath(capture));
+}
+
+void Session::restoreCapture(QObject *prototype, const QString &capture) {
+    m_state.forget();
+    if (capture.isEmpty()) {
+        return;
+    }
+    QString failure;
+    const QJsonObject state = readJson(statePath(capture), &failure);
+    if (failure.isEmpty()) {
+        m_state.restore(prototype, state);
+    } else {
+        qWarning("protoboard: %s", qPrintable(failure));
+    }
+}
+
+void Session::resumeCapture() {
+    m_state.again();
+    m_state.forget();
+}
+
+QString Session::writeNote(const QString &name, const QString &capture, const QString &note, const QSize &canvas) const {
+    m_dir.mkpath(kImageDir);
+    const QString failure = writeNoteImage(picturePath(capture), m_dir.absoluteFilePath(QStringLiteral("%1/%2.png").arg(kImageDir, name)),
+                                           QJsonDocument::fromJson(note.toUtf8()).object(), canvas);
+    if (!failure.isEmpty()) {
+        qWarning("protoboard: %s", qPrintable(failure));
+    }
+    return failure;
 }
 
 QString Session::lock(const char *file, const QString &busy) {
@@ -434,8 +498,8 @@ QString Session::setAside(QString *folder, bool move) {
     }
     const QDir into(m_dir.filePath(name));
     if (!move) {
-        // A copy: the draft, feedback.json and every snapshot, each checked, and every
-        // snapshot the draft says it has among them. A copy that fails is removed whole.
+        // A copy: the draft, feedback.json and every image and capture, each checked, and
+        // every capture the draft names among them. A copy that fails is removed whole.
         const auto failed = [&](const QString &why) {
             if (QDir(into).removeRecursively()) {
                 return why;
@@ -444,28 +508,34 @@ QString Session::setAside(QString *folder, bool move) {
                 .arg(why, into.absolutePath());
         };
         QStringList files{QString::fromLatin1(kDraftFile), QString::fromLatin1(kFeedbackFile)};
-        const QString shotsPath = m_dir.filePath(kSnapshotDir);
-        if (QFileInfo(shotsPath).isDir()) {
+        for (const char *entry : {kImageDir, kCaptureDir}) {
+            const QString folderName = QString::fromLatin1(entry);
+            const QString path = m_dir.filePath(folderName);
+            if (!QFileInfo(path).isDir()) {
+                continue;
+            }
             // Read to list it, searched (executable) to reach what is in it.
-            if (!QFileInfo(shotsPath).isReadable() || !QFileInfo(shotsPath).isExecutable()) {
-                return failed(QStringLiteral("cannot read %1/").arg(QString::fromLatin1(kSnapshotDir)));
+            if (!QFileInfo(path).isReadable() || !QFileInfo(path).isExecutable()) {
+                return failed(QStringLiteral("cannot read %1/").arg(folderName));
             }
-            if (!into.mkdir(QString::fromLatin1(kSnapshotDir))) {
-                return failed(QStringLiteral("cannot create %1/%2/").arg(name, QString::fromLatin1(kSnapshotDir)));
+            if (!into.mkdir(folderName)) {
+                return failed(QStringLiteral("cannot create %1/%2/").arg(name, folderName));
             }
-            for (const QString &png : QDir(shotsPath).entryList(QDir::Files)) {
-                files << QString::fromLatin1(kSnapshotDir) + QLatin1Char('/') + png;
-            }
-        }
-        const QVariantMap snapped = m_draft.value(QStringLiteral("snapRevs")).toMap();
-        for (auto it = snapped.cbegin(); it != snapped.cend(); ++it) {
-            const QString png = QStringLiteral("%1/%2.png").arg(QString::fromLatin1(kSnapshotDir),
-                                                               QString(it.key()).replace(QLatin1Char('|'), QStringLiteral("--")));
-            if (QFileInfo::exists(m_dir.filePath(png)) && !files.contains(png)) {
-                return failed(QStringLiteral("cannot list %1, which the draft names").arg(png));
+            for (const QString &file : QDir(path).entryList(QDir::Files)) {
+                files << folderName + QLatin1Char('/') + file;
             }
         }
-        // The draft and feedback.json when there; every snapshot listed, whatever it takes.
+        const QVariantMap views = m_draft.value(QStringLiteral("views")).toMap();
+        for (const QVariant &notes : views) {
+            for (const QVariant &note : notes.toList()) {
+                const QString capture = note.toMap().value(QStringLiteral("capture")).toString();
+                const QString png = m_dir.relativeFilePath(picturePath(capture));
+                if (!capture.isEmpty() && hasCapture(capture) && !files.contains(png)) {
+                    return failed(QStringLiteral("cannot list %1, which the draft names").arg(png));
+                }
+            }
+        }
+        // The draft and feedback.json when there; every file listed, whatever it takes.
         for (qsizetype i = 0; i < files.size(); ++i) {
             const QString &file = files.at(i);
             if ((i >= 2 || QFileInfo::exists(m_dir.filePath(file))) && !QFile::copy(m_dir.filePath(file), into.filePath(file))) {
@@ -478,7 +548,7 @@ QString Session::setAside(QString *folder, bool move) {
     // A move, the draft last; if one step fails, what moved goes back, so the earlier
     // review is either all in the new folder or all where it was.
     QStringList moved;
-    for (const char *entry : {kFeedbackFile, kSnapshotDir, kDraftFile}) {
+    for (const char *entry : {kFeedbackFile, kImageDir, kCaptureDir, kDraftFile}) {
         const QString from = QString::fromLatin1(entry);
         if (!QFileInfo::exists(m_dir.filePath(from))) {
             continue;
@@ -549,12 +619,35 @@ QString Session::finish(const QVariantMap &feedback, int exitCode) {
         }
         exitCode = 1;
     } else {
+        tidy(feedback);
         out << "protoboard: " << feedback.value(QStringLiteral("decision")).toString() << " - feedback in "
             << m_dir.absoluteFilePath(kFeedbackFile) << Qt::endl;
     }
     // Queued: the window may be in the middle of closing.
     QTimer::singleShot(0, qApp, [exitCode] { QCoreApplication::exit(exitCode); });
     return {};
+}
+
+void Session::tidy(const QVariantMap &feedback) const {
+    QSet<QString> named;
+    for (const QVariant &prototype : feedback.value(QStringLiteral("prototypes")).toList()) {
+        for (const QVariant &view : prototype.toMap().value(QStringLiteral("views")).toList()) {
+            for (const QVariant &note : view.toMap().value(QStringLiteral("notes")).toList()) {
+                const QString state = note.toMap().value(QStringLiteral("state")).toString();
+                named << note.toMap().value(QStringLiteral("image")).toString() << state
+                      << QString(state).replace(QRegularExpression(QStringLiteral("json$")), QStringLiteral("png"));
+            }
+        }
+    }
+    for (const char *entry : {kImageDir, kCaptureDir}) {
+        const QString folder = QString::fromLatin1(entry);
+        for (const QString &file : QDir(m_dir.filePath(folder)).entryList(QDir::Files)) {
+            if (const QString path = folder + QLatin1Char('/') + file; !named.contains(path)) {
+                QFile::remove(m_dir.filePath(path));
+            }
+        }
+        m_dir.rmdir(folder);  // only when nothing is left in it
+    }
 }
 
 QString Session::checkPath(const QString &name) const {
@@ -628,6 +721,8 @@ void Session::showScenario(const QString &id) {
     }
     m_active = id;
     m_activated = true;
+    // A capture still being restored is of the scenario left.
+    m_state.forget();
     // Every source starts empty, so one scenario's data never shows in the next.
     for (const auto &adapter : std::as_const(m_adapters)) {
         if (adapter) {

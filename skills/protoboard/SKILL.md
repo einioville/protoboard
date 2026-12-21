@@ -95,9 +95,12 @@ scenarios. Then end your turn. The window closing is your signal; there is nothi
 
 ## 5. Read the answer
 
-On exit, read `<round>/feedback.json` and look at every image it lists: the drawings
-carry meaning the text leaves out (what is circled, where an arrow points), and a drawing
-with no text is a note too. Coordinates are canvas pixels on that image.
+On exit, read `<round>/feedback.json` and look at every note's `image`: the drawing
+carries meaning the text leaves out (what is circled, where an arrow points), and a drawing
+with no text is a note too. Coordinates are canvas pixels on that image. It shows the
+prototype in the state the note was made on, which may differ from note to note; when that
+state matters and the image does not tell it (a camera's angle, a scroll position), look it up
+in the note's `state` file.
 
 - `another-round`: what was kept is the direction, the notes are the changes. Write the
   next round (step 2) with `round` + 1, carrying the Current baseline, and say in `brief`

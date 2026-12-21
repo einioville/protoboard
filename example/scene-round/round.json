@@ -1,0 +1,15 @@
+{
+    "format": "protoboard-round/1",
+    "title": "Turntable",
+    "round": 1,
+    "brief": "A 3D scene the reviewer can turn, and that turns itself back after a while: a note on it shows it as it was when the note was made. Needs Qt Quick 3D in the kit.",
+    "canvas": { "width": 420, "height": 320, "background": "#101216" },
+    "scenarios": [
+        { "id": "day", "label": "Day", "properties": { "night": false } },
+        { "id": "night", "label": "Night", "properties": { "night": true } }
+    ],
+    "prototypes": [
+        { "id": "A", "label": "Turntable", "file": "A.qml",
+          "summary": "Drag to turn it, the wheel to zoom, a tap on the label to open the lid." }
+    ]
+}
