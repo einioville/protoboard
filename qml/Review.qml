@@ -24,6 +24,7 @@ QtObject {
 
     // "use" passes input to the component; "draw", "pin" and "erase" annotate it.
     property string mode: "use"
+    onModeChanged: if (mode === "use") hideNote()
     property int penIndex: 0
     readonly property color pen: Style.pens[penIndex]
     property bool thick: false
@@ -33,15 +34,20 @@ QtObject {
     property bool comparing: false
     property string compareId: ""
 
-    // The stage whose view is snapshotted; the layout sets it.
+    // The stage the notes are made on; the layout sets it.
     property Item stage
+    // The capture of the note being made, until it is one.
+    property string taking: ""
+    // The capture whose picture covers the prototype: what the note on show was made on, so
+    // its marks are over what they were drawn over, whatever the prototype does meanwhile.
+    readonly property string pictured: taking || (store.shown ? store.shown.capture || "" : "")
     property bool busy: false
     property string busyText: ""
     property bool finished: false
     // The window was closed: the review ends as soon as what it is busy with is done.
     property bool closing: false
     // What went wrong that the reviewer should know: a submit that could not be written,
-    // a snapshot that could not be saved. "" when nothing did.
+    // a note's image that could not. "" when nothing did.
     property string problem: ""
 
     readonly property Store store: Store { session: review.session }
@@ -144,57 +150,58 @@ QtObject {
             store.setSelected(protoId, !store.proto(protoId).selected)
     }
 
+    // The size prototype `id` is made at.
+    function canvasSize(id) {
+        const proto = prototypes[protoIndex(id)] || {}
+        return Qt.size(proto.width || canvas.width || 400, proto.height || canvas.height || 300)
+    }
+
+    // What a new note is made on, by name: what the stage shows at this moment. That is the
+    // picture of the note on show if there is one, else the prototype, captured now.
+    function capture() {
+        taking = pictured || stage.capture(store.imageName(viewKey))
+        store.hide()
+        return taking
+    }
+    // The note is made, or given up.
+    function captured() {
+        taking = ""
+        stage.keepCapture()
+    }
+
+    // Opens a note of the view on the stage: its marks, over the prototype as it was when
+    // they were made. The prototype itself is put back into that state behind its picture.
+    function showNote(n) {
+        if (busy || store.isShown(viewKey, n))
+            return
+        store.show(viewKey, n)
+        session.restoreCapture(stage.element, pictured)
+    }
+    function hideNote() {
+        taking = ""
+        store.hide()
+    }
+    // The reviewer uses the prototype while a note is on show: it goes on from that state.
+    function useNote() {
+        session.resumeCapture()
+        hideNote()
+    }
+
     // Puts a view on the stage. A new scenario's data goes into the host's sources first,
     // and the scenario changes before the prototype, so whatever the switch creates (a
     // prototype, the setup file) reads that scenario's data from its start.
     function select(nextProto, nextScenario) {
+        hideNote()
         if (nextScenario !== scenarioId)
             session.showScenario(nextScenario)
         scenarioId = nextScenario
         protoId = nextProto
     }
 
-    // Snapshots the view `k` as the stage shows it into feedback/, then calls `done` with
-    // whether it was saved. The notes cannot change meanwhile (`busy` locks them), and the
-    // snapshot counts for the revision it began at.
-    function snap(k, done) {
-        store.closeDrawing(k)
-        if (!store.beginSnapshot(k)) {
-            // The draft still names the old image and could not be told otherwise.
-            done(false)
-            return
-        }
-        const rev = store.viewRev(k)
-        stage.snapshot(session.snapshotPath(store.snapshotName(k)), ok => {
-            if (ok)
-                store.markSnapped(k, rev)
-            else
-                store.markUnsnapped(k)
-            done(ok)
-        })
-    }
-    function viewName(k) { return k.replace("|", " / ") }
-
-    // Shows another view, snapshotting the one left first if its notes changed.
+    // Shows another view.
     function show(nextProto, nextScenario) {
-        if (busy || (nextProto === protoId && nextScenario === scenarioId))
-            return
-        const leaving = viewKey
-        if (stage && store.views[leaving] && store.views[leaving].length > 0 && store.isDirty(leaving)) {
-            busy = true
-            snap(leaving, ok => {
-                busy = false
-                if (!ok)
-                    problem = qsTr("The snapshot of %1 could not be saved; it is taken again when you submit.").arg(viewName(leaving))
-                if (closing)
-                    cancel()
-                else
-                    select(nextProto, nextScenario)
-            })
-        } else {
-            store.closeDrawing(leaving)
+        if (!busy && (nextProto !== protoId || nextScenario !== scenarioId))
             select(nextProto, nextScenario)
-        }
     }
 
     // The least time a view of prototype `id` takes to settle, in ms: its own `settle`,
@@ -204,63 +211,95 @@ QtObject {
         return proto.settle !== undefined ? proto.settle : (round.settle || 0)
     }
 
-    // Snapshots every view whose notes changed since its last snapshot, one at a time on
-    // the stage (the one on show first, as the reviewer left it), then writes feedback.json
-    // and ends the review with `exitCode`. When a snapshot could not be saved, a submit
-    // stops once to say so, and goes on without it when asked again; when feedback.json
-    // cannot be written, the review stays open to try again.
+    // Writes each note's image, then feedback.json, and ends the review with `exitCode`. A
+    // view with notes that have no capture is shown again and captured as it is then. When an
+    // image could not be written, a submit stops once to say so, and goes on without it when
+    // asked again; when feedback.json cannot be written, the review stays open to try again.
     property string missingAccepted: ""
     function conclude(decision, exitCode) {
         if (busy)
             return
         busy = true
         problem = ""
-        const queue = store.dirtyViews().sort((a, b) => (b === viewKey) - (a === viewKey))
+        const views = store.uncaptured().sort((a, b) => (b === viewKey) - (a === viewKey))
+        const picture = () => {
+            if (views.length === 0) {
+                writeNotes(decision, exitCode)
+                return
+            }
+            const k = views.shift()
+            busyText = qsTr("Taking the pictures of %1").arg(k.replace("|", " / "))
+            const take = () => {
+                const capture = session.capture(stage.element, store.imageName(k))
+                if (capture === "") {
+                    picture()
+                    return
+                }
+                session.keepCapture()
+                stage.snapshot(session.picturePath(capture), ok => {
+                    if (ok)
+                        store.setCapture(k, capture)
+                    picture()
+                })
+            }
+            if (k === viewKey) {
+                take()
+            } else {
+                const parts = k.split("|")
+                select(parts[0], parts[1])
+                settle.start(take, 1000, settleFor(parts[0]))
+            }
+        }
+        picture()
+    }
+    function writeNotes(decision, exitCode) {
+        const queue = store.allNotes()
         const total = queue.length
-        const missing = []
+        const images = [], missing = []
+        // One to a pass of the event loop, so the window stays alive.
         const next = () => {
             if (queue.length === 0) {
                 busyText = ""
-                // A close while this ran wins: the window is going, the answer is cancelled.
-                if (closing) {
-                    decision = "cancelled"
-                    exitCode = 2
-                }
-                const unsaved = store.dirtyViews()
-                if (exitCode === 0 && unsaved.length > 0 && missingAccepted !== unsaved.join(",")) {
-                    missingAccepted = unsaved.join(",")
-                    problem = qsTr("The snapshots of %1 could not be saved. Submit again to send their notes without images.")
-                        .arg(unsaved.map(viewName).join(", "))
-                    busy = false
-                    return
-                }
-                store.save()
-                const failure = session.finish(store.feedback(round, decision), exitCode)
-                if (failure.length > 0) {
-                    problem = qsTr("feedback.json could not be written (%1). Your notes are kept; try again.").arg(failure)
-                    busy = false
-                    return
-                }
-                finished = true
+                answer(decision, exitCode, images, missing)
                 return
             }
-            const k = queue.shift()
-            busyText = qsTr("Saving snapshots %1 / %2").arg(total - queue.length).arg(total)
-            const parts = k.split("|")
-            if (k === viewKey) {
-                snap(k, next)
-                return
-            }
-            select(parts[0], parts[1])
-            settle.start(() => snap(k, next), 1000, settleFor(parts[0]))
+            const { key, note, name } = queue.shift()
+            busyText = qsTr("Saving notes %1 / %2").arg(total - queue.length).arg(total)
+            const failure = session.writeNote(name, note.capture || "", JSON.stringify(note), canvasSize(key.split("|")[0]))
+            if (failure === "")
+                images.push(name)
+            else
+                missing.push(name)
+            Qt.callLater(next)
         }
         next()
     }
+    function answer(decision, exitCode, images, missing) {
+        // A close while this ran wins: the window is going, the answer is cancelled.
+        if (closing) {
+            decision = "cancelled"
+            exitCode = 2
+        }
+        if (exitCode === 0 && missing.length > 0 && missingAccepted !== missing.join(",")) {
+            missingAccepted = missing.join(",")
+            problem = qsTr("The images of %1 could not be saved. Submit again to send those notes without images.")
+                .arg(missing.join(", "))
+            busy = false
+            return
+        }
+        store.save()
+        const failure = session.finish(store.feedback(round, decision, images), exitCode)
+        if (failure.length > 0) {
+            problem = qsTr("feedback.json could not be written (%1). Your notes are kept; try again.").arg(failure)
+            busy = false
+            return
+        }
+        finished = true
+    }
     function submit(decision) { conclude(decision, 0) }
 
-    // A closed window: what was said so far reaches the agent, marked cancelled, with a
-    // snapshot of each view whose notes changed since its last one. The window stays
-    // until then (ReviewWindow defers the close).
+    // A closed window: what was said so far reaches the agent, marked cancelled, with an
+    // image of each note. The window stays until then (ReviewWindow defers the close).
     function cancel() {
         if (session.checking) {
             Qt.exit(1)
@@ -301,7 +340,7 @@ QtObject {
             busyText = qsTr("Checking %1 / %2").arg(total - queue.length).arg(total)
             select(view[0], view[1])
             settle.start(() => {
-                const path = session.checkPath(store.snapshotName(store.key(view[0], view[1])))
+                const path = session.checkPath(store.imageName(store.key(view[0], view[1])))
                 const errors = [stage.errorFor(view[0]), session.sourceErrors(view[1])]
                 stage.snapshot(path, ok => {
                     if (!ok)

@@ -60,7 +60,7 @@ ApplicationWindow {
     Shortcut {
         sequences: [StandardKey.Undo]
         enabled: !win.typing && !win.review.busy
-        onActivated: win.review.store.undo(win.review.viewKey)
+        onActivated: win.review.store.undo()
     }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.review.mode = "use" }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.review.mode = "draw" }
@@ -77,7 +77,14 @@ ApplicationWindow {
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: win.review.dataToggled() }
     Shortcut {
         sequence: "Esc"
-        onActivated: win.typing ? win.contentItem.forceActiveFocus() : win.review.mode = "use"
+        onActivated: {
+            if (win.typing) {
+                win.contentItem.forceActiveFocus()
+            } else {
+                win.review.hideNote()
+                win.review.mode = "use"
+            }
+        }
     }
 
     RowLayout {

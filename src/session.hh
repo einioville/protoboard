@@ -1,14 +1,17 @@
 #pragma once
 
 #include "scenariodata.hh"
+#include "uistate.hh"
 
 #include <QDir>
 #include <QHash>
 #include <QList>
 #include <QLockFile>
 #include <QObject>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
+#include <QSize>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -20,7 +23,8 @@ class SourceAdapter;
 
 // One review of one round folder, handed to the review window as its `session`:
 // the round as the agent wrote it, the reviewer's saved draft, and the files the
-// review writes back (feedback.json and the annotated snapshots under feedback/).
+// review writes back: feedback.json, an image per note under feedback/, and under captures/
+// what each note was made on.
 // A check (`checking`) writes check/ and check.json instead and touches neither the
 // draft nor the feedback.
 //
@@ -57,10 +61,28 @@ public:
 
     // A file of the round, given relative to its folder, as a URL QML can load.
     Q_INVOKABLE QUrl url(const QString &relative) const;
-    // Where the snapshot called `name` (no extension) goes: feedback/<name>.png.
-    Q_INVOKABLE QString snapshotPath(const QString &name) const;
-    // Whether that snapshot is on disk, kept from before a crash or a closed window.
-    Q_INVOKABLE bool hasSnapshot(const QString &name) const;
+
+    // A capture is what a note was made on: the prototype's state at that moment, in
+    // captures/<name>.json, and a picture of it without any note, in captures/<name>.png.
+    // Reads the state of `prototype` at once, for a note on the view `view` (an image name).
+    // Returns the capture's name, or "" when there is nowhere to keep it; one that did not
+    // load (null) has an empty state. The state is written by keepCapture(), apart, since a stroke waits for this; the
+    // picture is the stage's to save, at picturePath().
+    Q_INVOKABLE QString capture(QObject *prototype, const QString &view);
+    Q_INVOKABLE void keepCapture();
+    Q_INVOKABLE QString picturePath(const QString &capture) const;
+    Q_INVOKABLE QUrl pictureUrl(const QString &capture) const;
+    // Whether the capture is on disk, whole.
+    Q_INVOKABLE bool hasCapture(const QString &capture) const;
+    // Puts `prototype` into the state of the capture (UiState::restore()); "" is none, and
+    // ends the restoring of an earlier one.
+    Q_INVOKABLE void restoreCapture(QObject *prototype, const QString &capture);
+    // The state last restored once more, for the reviewer to go on from: what moved since on
+    // its own is back. Then it is left alone. Nothing when none was restored.
+    Q_INVOKABLE void resumeCapture();
+    // Writes feedback/<name>.png: the capture's picture with one note on it (`note` as JSON
+    // text, for its strokes), at the canvas size. Returns "" when written, else why not.
+    Q_INVOKABLE QString writeNote(const QString &name, const QString &capture, const QString &note, const QSize &canvas) const;
     // Keeps the reviewer's work so far, so a crash or a closed window loses nothing:
     // `draft` is the draft as JSON text (JSON.stringify() in QML is several times faster
     // than handing over the object, which matters with long strokes). Returns "" when it
@@ -69,7 +91,8 @@ public:
     // Writes feedback.json and exits the app with `exitCode`. When it cannot be written,
     // a submit (`exitCode` 0) returns why and the app goes on, so the reviewer can try
     // again; a closed window (2) exits with 1. With a round that could not be opened, it
-    // writes nothing and exits with 1.
+    // writes nothing and exits with 1. Once written, the images and captures of notes no
+    // longer there are removed.
     Q_INVOKABLE QString finish(const QVariantMap &feedback, int exitCode);
 
     // Where a check's render of one view goes: check/<name>.png.
@@ -99,9 +122,12 @@ private:
     // "" when written, else why not.
     QString writeJson(const QString &name, const QVariantMap &content) const;
     QString writeFile(const QString &name, const QByteArray &content) const;
-    // Moves (or copies) the draft, feedback.json and feedback/ of an earlier review into a
-    // new review-recovered-<n>/ (its name in `folder`). "" when all of it went, else why
-    // not; a move that fails partway is undone.
+    QString statePath(const QString &capture) const;
+    // Removes the files of feedback/ and captures/ that `feedback` does not name.
+    void tidy(const QVariantMap &feedback) const;
+    // Moves (or copies) the draft, feedback.json, feedback/ and captures/ of an earlier
+    // review into a new review-recovered-<n>/ (its name in `folder`). "" when all of it
+    // went, else why not; a move that fails partway is undone.
     QString setAside(QString *folder, bool move);
     // Takes the round's lock `file` (review.lock for a review, check.lock for a check),
     // held until the app exits. "" when taken, else a sentence saying why not: another
@@ -120,6 +146,8 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     bool m_refused = false;  // another process has the round: write nothing
     bool m_checking = false;
+    UiState m_state;
+    QPair<QString, QJsonObject> m_captured;  // the capture not yet written, by name
 
     QList<QPointer<SourceAdapter>> m_adapters;  // in name order
     QHash<QString, QPointer<SourceAdapter>> m_byName;

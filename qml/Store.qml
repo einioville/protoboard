@@ -2,10 +2,13 @@ import QtQuick
 
 // What the reviewer has said so far: per prototype whether it is kept and its overall
 // note, and per view (a prototype in a scenario) its numbered notes, each a pin or a
-// drawing. Changes to the notes bump `rev`, which the views bind to; keeping a prototype,
-// or its overall note going from empty to not, bumps `protoRev` instead, so no note row is
-// rebuilt for it. Typing into a note bumps neither, so a field being typed in is never
-// rebuilt under the cursor.
+// drawing, with the capture it was made on (Session::capture()). The stage shows one note at
+// a time, or none.
+//
+// Changes to the notes bump `rev`, which the views bind to; keeping a prototype, or its
+// overall note going from empty to not, bumps `protoRev` instead, so no note row is rebuilt
+// for it. Typing into a note bumps neither, so a field being typed in is never rebuilt under
+// the cursor.
 QtObject {
     id: store
 
@@ -19,23 +22,21 @@ QtObject {
     property var views: ({})
     property string roundNote: ""
 
-    // The note just added, whose field takes the keyboard once its row is built: asked
+    // The note just added or drawn on, whose field takes the keyboard once its row is built: asked
     // for once, and taken by that row (takeFocus()).
     property var focusRequest: null
-    // The note whose field has the keyboard, so its badge on the stage lights up.
-    property string editingKey: ""
-    property int editingN: 0
+    // The note on show, on the stage and lit in its row; none while shownKey is "".
+    property string shownKey: ""
+    property int shownN: 0
+    readonly property var shown: {
+        rev
+        return find(shownKey, shownN) || null
+    }
+    // Whether new strokes join the drawing on show: a new one until its note gets text, and
+    // one the reviewer opened again.
+    property bool joining: false
     // Why the draft could not be saved, "" while it can.
     property string saveError: ""
-
-    // The drawing that new strokes join, per view, until its note gets text.
-    property var openDrawing: ({})
-    property var undoStacks: ({})
-    // Snapshots are retaken only for views changed since their last one.
-    property var viewRevs: ({})
-    property var snapRevs: ({})
-    // What the draft on disk says of the snapshots: snapRevs as last saved.
-    property var savedSnapRevs: ({})
 
     // The draft is saved once the reviewer pauses, and at least every few seconds while
     // they do not, so a crash during a long note loses little.
@@ -49,14 +50,12 @@ QtObject {
     }
 
     function key(protoId, scenarioId) { return protoId + "|" + scenarioId }
-    function snapshotName(viewKey) { return viewKey.replace(/[^A-Za-z0-9_-]+/g, "--") }
+    function imageName(viewKey) { return viewKey.replace(/[^A-Za-z0-9_-]+/g, "--") }
 
     // Own entries only: an id such as "constructor" must not find an inherited member.
     function proto(id) { return Object.prototype.hasOwnProperty.call(protos, id) ? protos[id] : { selected: false, note: "" } }
     function notes(viewKey) { return (views[viewKey] || []).slice() }
-    function isOpen(viewKey, n) { return openDrawing[viewKey] === n }
-    function canUndo(viewKey) { return (undoStacks[viewKey] || []).length > 0 }
-    function isEditing(viewKey, n) { return editingKey === viewKey && editingN === n }
+    function isShown(viewKey, n) { return shownKey === viewKey && shownN === n }
 
     function noteCount(protoId) {
         let count = 0
@@ -88,10 +87,13 @@ QtObject {
 
     function setText(viewKey, n, text) {
         const note = find(viewKey, n)
-        if (note) {
-            note.text = text
-            scheduleSave()
-        }
+        if (!note)
+            return
+        // The drawing has said what it says: the next stroke starts another.
+        if (note.text.length === 0 && text.length > 0 && isShown(viewKey, n))
+            joining = false
+        note.text = text
+        scheduleSave()
     }
 
     // True once for the note that asked for the keyboard; the row that takes it ends
@@ -105,23 +107,28 @@ QtObject {
     function wantsFocus(viewKey, n) {
         return !!focusRequest && focusRequest.key === viewKey && focusRequest.n === n
     }
-    function setEditing(viewKey, n) {
-        editingKey = viewKey
-        editingN = n
-    }
 
-    function addStroke(viewKey, stroke) {
-        const list = ensureView(viewKey)
-        let note = find(viewKey, openDrawing[viewKey])
-        if (!note || note.text.length > 0) {
-            note = { n: list.length + 1, kind: "drawing", text: "", color: stroke.color, strokes: [] }
-            list.push(note)
-            openDrawing[viewKey] = note.n
-            focusOn(viewKey, note.n)
+    function show(viewKey, n) {
+        const note = find(viewKey, n)
+        shownKey = note ? viewKey : ""
+        shownN = note ? n : 0
+        joining = !!note && note.kind === "drawing"
+    }
+    function hide() { show("", 0) }
+
+    // Whether a stroke on the view joins the drawing on show; else it starts one.
+    function joins(viewKey) { return joining && shownKey === viewKey }
+
+    // `capture` is what a drawing the stroke starts is made on.
+    function addStroke(viewKey, stroke, capture) {
+        if (joins(viewKey)) {
+            shown.strokes.push(stroke)
+            // Its row is built anew: the keyboard goes back into its field.
+            focusRequest = { key: viewKey, n: shownN }
+        } else {
+            add(viewKey, { kind: "drawing", text: "", color: stroke.color, strokes: [stroke], capture: capture })
         }
-        note.strokes.push(stroke)
-        stack(viewKey).push(note.n)
-        changed(viewKey)
+        changed()
     }
 
     // "#rrggbb" for a colour however it comes: a QML color would go into the draft as an
@@ -134,77 +141,63 @@ QtObject {
         return String(color)
     }
 
-    function addPin(viewKey, x, y, color) {
+    function addPin(viewKey, x, y, color, capture) {
+        add(viewKey, { kind: "pin", text: "", color: colorText(color), x: x, y: y, capture: capture })
+        changed()
+    }
+
+    // A new note, put on show with the keyboard in its field.
+    function add(viewKey, note) {
         const list = ensureView(viewKey)
-        delete openDrawing[viewKey]
-        const note = { n: list.length + 1, kind: "pin", text: "", color: colorText(color), x: x, y: y }
+        note.n = list.length + 1
         list.push(note)
-        stack(viewKey).push(note.n)
-        focusOn(viewKey, note.n)
-        changed(viewKey)
+        show(viewKey, note.n)
+        focusRequest = { key: viewKey, n: note.n }
     }
 
-    // Ends the drawing new strokes join. Only its badge changes, not what the view
-    // shows, so a snapshot taken before stays good.
-    function closeDrawing(viewKey) {
-        if (openDrawing[viewKey] !== undefined) {
-            delete openDrawing[viewKey]
-            rev++
-        }
-    }
-
+    // Removes a note; the others keep the numbers 1..n.
     function removeNote(viewKey, n) {
         views[viewKey] = (views[viewKey] || []).filter(note => note.n !== n)
-        undoStacks[viewKey] = stack(viewKey).filter(m => m !== n)
-        if (openDrawing[viewKey] === n)
-            delete openDrawing[viewKey]
-        renumber(viewKey)
-        changed(viewKey)
+        views[viewKey].forEach((note, i) => note.n = i + 1)
+        if (isShown(viewKey, n))
+            hide()
+        else if (shownKey === viewKey && shownN > n)
+            shownN--
+        changed()
     }
 
-    function undo(viewKey) {
-        const n = stack(viewKey).pop()
-        const note = find(viewKey, n)
-        if (!note)
+    // Takes back the last stroke of the drawing on show, or the note with its only one.
+    function undo() {
+        if (!shown)
             return
-        if (note.kind === "drawing" && note.strokes.length > 1) {
-            note.strokes.pop()
-            changed(viewKey)
+        if (shown.kind === "drawing" && shown.strokes.length > 1) {
+            shown.strokes.pop()
+            changed()
         } else {
-            removeNote(viewKey, n)
+            removeNote(shownKey, shownN)
         }
     }
 
-    // Removes the strokes and pins within `radius` of (x, y).
-    function eraseAt(viewKey, x, y, radius) {
+    // Removes the strokes of the drawing on show, or the pin, within `radius` of (x, y).
+    function eraseAt(x, y, radius) {
+        if (!shown)
+            return
         const near = (px, py) => (px - x) * (px - x) + (py - y) * (py - y) <= radius * radius
-        let hit = false
-        for (const note of ensureView(viewKey).slice()) {
-            if (note.kind === "pin") {
-                if (near(note.x, note.y)) {
-                    removeNote(viewKey, note.n)
-                    hit = true
-                }
-                continue
+        const hit = points => {
+            for (let i = 0; i + 1 < points.length; i += 2) {
+                if (near(points[i], points[i + 1]))
+                    return true
             }
-            const kept = note.strokes.filter(s => {
-                for (let i = 0; i + 1 < s.points.length; i += 2) {
-                    if (near(s.points[i], s.points[i + 1]))
-                        return false
-                }
-                return true
-            })
-            if (kept.length === note.strokes.length)
-                continue
-            hit = true
-            if (kept.length === 0) {
-                removeNote(viewKey, note.n)
-            } else {
-                note.strokes = kept
-                changed(viewKey)
-            }
+            return false
         }
-        return hit
+        const kept = shown.kind === "pin" ? (near(shown.x, shown.y) ? [] : [shown])
+                                          : shown.strokes.filter(s => !hit(s.points))
+        if (kept.length === 0) {
+            removeNote(shownKey, shownN)
+        } else if (shown.kind === "drawing" && kept.length < shown.strokes.length) {
+            shown.strokes = kept
+            changed()
+        }
     }
 
     // The box round a drawing's strokes, as [x, y, width, height].
@@ -219,36 +212,21 @@ QtObject {
         return [Math.round(x0), Math.round(y0), Math.round(x1 - x0), Math.round(y1 - y0)]
     }
 
-    function isDirty(viewKey) { return snapRevs[viewKey] === undefined || viewRevs[viewKey] !== snapRevs[viewKey] }
-    function viewRev(viewKey) { return viewRevs[viewKey] || 0 }
-    // A snapshot of the view is about to replace the one on disk: the draft on disk stops
-    // claiming the old one first, so a crash between the two writes never pairs notes with
-    // the wrong image. False when that draft could not be saved: the image must then stay.
-    function beginSnapshot(viewKey) {
-        delete snapRevs[viewKey]
-        if (savedSnapRevs[viewKey] !== undefined)
-            save()
-        return savedSnapRevs[viewKey] === undefined
+    // The views with a note whose capture is not on disk: it could not be written when the
+    // note was made, or the note is from before there were captures.
+    function uncaptured() {
+        return Object.keys(views).filter(k => views[k].some(note => !hasCapture(note)))
     }
-    // The snapshot on disk shows the view at revision `rev` (taken when the grab began; a
-    // later change leaves the view dirty). Saved at once, so a restored draft knows which
-    // snapshots still match its notes.
-    function markSnapped(viewKey, rev) {
-        snapRevs[viewKey] = rev
-        save()
-    }
-    // No snapshot shows the view: feedback.json names no image for it.
-    function markUnsnapped(viewKey) {
-        delete snapRevs[viewKey]
-        scheduleSave()
-    }
-    function dirtyViews() {
-        return Object.keys(views).filter(k => views[k].length > 0 && isDirty(k))
+    function hasCapture(note) { return !!note.capture && session.hasCapture(note.capture) }
+    // Gives the view's notes without a capture this one.
+    function setCapture(viewKey, capture) {
+        for (const note of views[viewKey].filter(note => !hasCapture(note)))
+            note.capture = capture
+        changed()
     }
 
     function draft() {
-        return { format: "protoboard-draft/1", roundNote: roundNote, protos: protos, views: views,
-                 viewRevs: viewRevs, snapRevs: snapRevs }
+        return { format: "protoboard-draft/1", roundNote: roundNote, protos: protos, views: views }
     }
 
     function scheduleSave() {
@@ -260,21 +238,17 @@ QtObject {
         saveTimer.stop()
         saveDeadline.stop()
         saveError = session.saveDraft(JSON.stringify(draft()))
-        if (saveError.length === 0)
-            savedSnapRevs = Object.assign({}, snapRevs)
     }
 
-    // A view's snapshot is kept from the draft's review when it is still on disk and was
-    // taken of the notes the draft has; any other view is snapshotted again.
-    function restore(saved) {
-        if (!saved || saved.format !== "protoboard-draft/1")
+    function restore(draft) {
+        if (!draft || draft.format !== "protoboard-draft/1")
             return
+        // Objects of its own: a list in one that came from C++ is a copy each time it is
+        // read, and a stroke added to it would be lost.
+        const saved = JSON.parse(JSON.stringify(draft))
         protos = saved.protos || {}
         views = saved.views || {}
         roundNote = saved.roundNote || ""
-        const savedRevs = saved.viewRevs || {}
-        const savedSnaps = saved.snapRevs || {}
-        savedSnapRevs = Object.assign({}, savedSnaps)
         for (const k in views) {
             for (const note of views[k]) {
                 note.color = colorText(note.color)
@@ -283,19 +257,27 @@ QtObject {
                         stroke.color = colorText(stroke.color)
                 }
             }
-            viewRevs[k] = typeof savedRevs[k] === "number" ? savedRevs[k] : 1
-            if (savedSnaps[k] === viewRevs[k] && session.hasSnapshot(snapshotName(k)))
-                snapRevs[k] = savedSnaps[k]
         }
         rev++
         protoRev++
         restored()
     }
 
+    // Every note, as {key, note, name}, `name` its image's: "<prototype>--<scenario>--<n>".
+    function allNotes() {
+        const all = []
+        for (const k in views) {
+            for (const note of views[k])
+                all.push({ key: k, note: note, name: imageName(k) + "--" + note.n })
+        }
+        return all
+    }
+
     // feedback.json: the round's prototypes in order, each with its views that have notes.
-    function feedback(round, decision) {
+    // `images` has the names of the images written.
+    function feedback(round, decision, images) {
         const result = {
-            format: "protoboard-feedback/1",
+            format: "protoboard-feedback/2",
             title: round.title || "",
             round: round.round || 1,
             decision: decision,
@@ -310,13 +292,14 @@ QtObject {
                 const list = views[k] || []
                 if (list.length === 0)
                     continue
-                entry.views.push({
-                    scenario: s,
-                    image: snapRevs[k] !== undefined ? "feedback/" + snapshotName(k) + ".png" : "",
-                    notes: list.map(note => note.kind === "pin"
-                        ? { n: note.n, kind: "pin", text: note.text, at: [Math.round(note.x), Math.round(note.y)] }
-                        : { n: note.n, kind: "drawing", text: note.text, box: bounds(note), color: note.color })
-                })
+                entry.views.push({ scenario: s, notes: list.map(note => {
+                    const name = imageName(k) + "--" + note.n
+                    const said = { n: note.n, kind: note.kind, text: note.text,
+                                   image: images.includes(name) ? "feedback/" + name + ".png" : "",
+                                   state: note.capture ? "captures/" + note.capture + ".json" : "" }
+                    return Object.assign(said, note.kind === "pin" ? { at: [Math.round(note.x), Math.round(note.y)] }
+                                                                   : { box: bounds(note), color: note.color })
+                }) })
             }
             result.prototypes.push(entry)
         }
@@ -338,27 +321,9 @@ QtObject {
             views[viewKey] = []
         return views[viewKey]
     }
-    function stack(viewKey) {
-        if (!undoStacks[viewKey])
-            undoStacks[viewKey] = []
-        return undoStacks[viewKey]
-    }
     function find(viewKey, n) { return (views[viewKey] || []).find(note => note.n === n) }
-    function focusOn(viewKey, n) {
-        focusRequest = { key: viewKey, n: n }
-    }
 
-    // Keeps the numbers 1..n after a note goes, carrying the open drawing and undo along.
-    function renumber(viewKey) {
-        const map = {}
-        views[viewKey].forEach((note, i) => { map[note.n] = i + 1; note.n = i + 1 })
-        undoStacks[viewKey] = stack(viewKey).map(n => map[n])
-        if (openDrawing[viewKey] !== undefined)
-            openDrawing[viewKey] = map[openDrawing[viewKey]]
-    }
-
-    function changed(viewKey) {
-        viewRevs[viewKey] = (viewRevs[viewKey] || 0) + 1
+    function changed() {
         rev++
         scheduleSave()
     }

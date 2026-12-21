@@ -47,6 +47,8 @@ qt_add_qml_module(protoboard
         src/session.hh src/session.cpp
         src/sourceadapter.hh src/sourceadapter.cpp
         src/scenariodata.hh src/scenariodata.cpp
+        src/uistate.hh src/uistate.cpp
+        src/noteimage.hh src/noteimage.cpp
 )
 
 target_include_directories(protoboard PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

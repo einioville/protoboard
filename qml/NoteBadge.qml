@@ -7,7 +7,7 @@ Rectangle {
 
     property int n: 0
     property bool pin: false
-    // The drawing new strokes still join, or the note being edited.
+    // The note on show.
     property bool active: false
 
     width: 24

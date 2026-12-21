@@ -1,21 +1,24 @@
 import QtQuick
 import QtQuick.Shapes
 
-// The reviewer's drawings and pins over one view, in the component's own pixels so a
-// snapshot carries them at full size. Takes input only while drawing, pinning or
-// erasing; in "use" mode it lets every press through to the component.
+// The marks of the note on show over one view, in the component's own pixels: what a note's
+// image has too (noteimage.cpp draws them the same). Takes input while drawing, pinning or
+// erasing; in "use" mode every press goes through to the component.
 Item {
     id: overlay
 
     required property Review review
     required property string viewKey
-    property bool editable: true
 
     readonly property Store store: review.store
-    readonly property var notes: {
+    readonly property var note: store.shownKey === viewKey ? store.shown : null
+    readonly property bool isPin: note !== null && note.kind === "pin"
+    readonly property var strokes: {
         store.rev
-        return store.notes(viewKey)
+        return note && !isPin ? note.strokes.slice() : []
     }
+    // What the drawing under way is made on.
+    property string capture: ""
     // The stroke under the pointer, as flat x, y pairs, growing in place. It is drawn in
     // chunks: every 64 points the chunk drawn so far becomes a Shape of its own, so a move
     // redraws only the last chunk, however long the stroke.
@@ -39,48 +42,31 @@ Item {
     }
 
     Repeater {
-        model: overlay.notes
+        model: overlay.strokes
 
-        Item {
-            id: noteItem
-
+        Shape {
             required property var modelData
-            readonly property bool isPin: modelData.kind === "pin"
-            // A pin's spot, or where its drawing's first stroke starts.
-            readonly property point anchor: isPin ? Qt.point(modelData.x, modelData.y)
-                                                  : Qt.point(modelData.strokes[0].points[0], modelData.strokes[0].points[1])
-
             anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
 
-            Repeater {
-                model: noteItem.isPin ? [] : noteItem.modelData.strokes
-
-                Shape {
-                    required property var modelData
-                    anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-
-                    ShapePath {
-                        strokeColor: modelData.color
-                        strokeWidth: modelData.width
-                        fillColor: "transparent"
-                        capStyle: ShapePath.RoundCap
-                        joinStyle: ShapePath.RoundJoin
-                        PathPolyline { path: overlay.polyline(modelData.points) }
-                    }
-                }
-            }
-
-            NoteBadge {
-                n: noteItem.modelData.n
-                pin: noteItem.isPin
-                color: noteItem.modelData.color
-                active: overlay.store.isOpen(overlay.viewKey, noteItem.modelData.n)
-                        || (overlay.store.editingKey === overlay.viewKey && overlay.store.editingN === noteItem.modelData.n)
-                x: noteItem.isPin ? noteItem.anchor.x : Math.min(overlay.width - width - 2, Math.max(2, noteItem.anchor.x - width - 2))
-                y: noteItem.isPin ? noteItem.anchor.y - height : Math.min(overlay.height - height - 2, Math.max(2, noteItem.anchor.y - height - 2))
+            ShapePath {
+                strokeColor: modelData.color
+                strokeWidth: modelData.width
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathPolyline { path: overlay.polyline(modelData.points) }
             }
         }
+    }
+
+    NoteBadge {
+        visible: overlay.isPin
+        n: overlay.isPin ? overlay.note.n : 0
+        pin: true
+        color: overlay.isPin ? overlay.note.color : "transparent"
+        x: overlay.isPin ? overlay.note.x : 0
+        y: overlay.isPin ? overlay.note.y - height : 0
     }
 
     Component {
@@ -117,10 +103,26 @@ Item {
         }
     }
 
+    // Looking at a note ends with the first press or turn of the wheel, which goes on to the
+    // component, in the state the note shows.
     MouseArea {
         anchors.fill: parent
-        // Not while a snapshot of this view is being taken: it is of the notes as they were.
-        enabled: overlay.editable && overlay.review.mode !== "use" && !overlay.review.busy
+        enabled: overlay.review.mode === "use" && overlay.note !== null && !overlay.review.busy
+        acceptedButtons: Qt.AllButtons
+        onPressed: mouse => {
+            mouse.accepted = false
+            overlay.review.useNote()
+        }
+        onWheel: wheel => {
+            wheel.accepted = false
+            overlay.review.useNote()
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        // Not while the notes' images are being written: they are of the notes as they were.
+        enabled: overlay.review.mode !== "use" && !overlay.review.busy
         preventStealing: true
         cursorShape: overlay.review.mode === "pin" ? Qt.PointingHandCursor : Qt.CrossCursor
 
@@ -128,13 +130,15 @@ Item {
             const mode = overlay.review.mode
             if (mode === "draw") {
                 overlay.endLive()
+                overlay.capture = overlay.store.joins(overlay.viewKey) ? "" : overlay.review.capture()
                 overlay.live = [mouse.x, mouse.y]
                 overlay.liveTail = [Qt.point(mouse.x, mouse.y)]
+            } else if (mode === "pin") {
+                overlay.store.addPin(overlay.viewKey, mouse.x, mouse.y, overlay.review.pen, overlay.review.capture())
+                overlay.review.captured()
+            } else if (mode === "erase") {
+                overlay.store.eraseAt(mouse.x, mouse.y, 10)
             }
-            else if (mode === "pin")
-                overlay.store.addPin(overlay.viewKey, mouse.x, mouse.y, overlay.review.pen)
-            else if (mode === "erase")
-                overlay.store.eraseAt(overlay.viewKey, mouse.x, mouse.y, 10)
         }
         onPositionChanged: mouse => {
             const mode = overlay.review.mode
@@ -153,7 +157,7 @@ Item {
                     }
                 }
             } else if (mode === "erase") {
-                overlay.store.eraseAt(overlay.viewKey, mouse.x, mouse.y, 10)
+                overlay.store.eraseAt(mouse.x, mouse.y, 10)
             }
         }
         onReleased: {
@@ -161,9 +165,14 @@ Item {
                 return
             // A tap leaves a dot.
             const points = overlay.live.length > 2 ? overlay.live : overlay.live.concat([overlay.live[0] + 0.5, overlay.live[1]])
-            overlay.store.addStroke(overlay.viewKey, { color: overlay.review.pen.toString(), width: overlay.review.penWidth, points: points })
+            overlay.store.addStroke(overlay.viewKey, { color: overlay.review.pen.toString(), width: overlay.review.penWidth, points: points },
+                                    overlay.capture)
             overlay.endLive()
+            overlay.review.captured()
         }
-        onCanceled: overlay.endLive()
+        onCanceled: {
+            overlay.endLive()
+            overlay.review.captured()
+        }
     }
 }

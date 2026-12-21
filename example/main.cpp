@@ -3,6 +3,7 @@
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QSurfaceFormat>
 #include <QtQml/QQmlExtensionPlugin>
 
 #include <protoboard.hh>
@@ -10,6 +11,13 @@
 Q_IMPORT_QML_PLUGIN(ProtoboardPlugin)
 
 int main(int argc, char *argv[]) {
+    // For scene-round: Qt Quick 3D needs a core context, and offscreen, where a check runs,
+    // Mesa gives an older one unless asked.
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setVersion(4, 1);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    QSurfaceFormat::setDefaultFormat(format);
+
     QGuiApplication app(argc, argv);
     QQmlApplicationEngine engine;
 

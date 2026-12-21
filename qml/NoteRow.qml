@@ -1,8 +1,10 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "Style.js" as Style
 
-// One numbered note of a view: its badge, its text and a way to remove it.
+// One numbered note of a view: its badge, its text and a way to remove it. A click on the
+// badge or into the text opens the note on the stage; on the badge again, closes it.
 RowLayout {
     id: row
 
@@ -11,16 +13,33 @@ RowLayout {
     required property var note
 
     readonly property Store store: review.store
+    readonly property bool shown: store.isShown(viewKey, note.n)
 
     spacing: 8
 
-    NoteBadge {
+    AbstractButton {
+        id: badge
         Layout.alignment: Qt.AlignTop
         Layout.topMargin: 6
-        n: row.note.n
-        pin: row.note.kind === "pin"
-        color: row.note.color
-        active: field.activeFocus || row.store.isOpen(row.viewKey, row.note.n)
+        implicitWidth: 24
+        implicitHeight: 24
+        focusPolicy: Qt.NoFocus
+        hoverEnabled: true
+        enabled: !row.review.busy
+        scale: hovered ? 1.12 : 1
+        Accessible.name: row.shown ? qsTr("Close note %1").arg(row.note.n) : qsTr("Show note %1").arg(row.note.n)
+        ToolTip.visible: hovered && !row.shown
+        ToolTip.text: qsTr("Show this note on the UI as it was then")
+        ToolTip.delay: 500
+        onClicked: row.shown ? row.review.hideNote() : row.review.showNote(row.note.n)
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+        contentItem: NoteBadge {
+            n: row.note.n
+            pin: row.note.kind === "pin"
+            color: row.note.color
+            active: row.shown
+        }
     }
 
     NoteField {
@@ -29,13 +48,9 @@ RowLayout {
         text: row.note.text
         placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
         onTextChanged: if (activeFocus) row.store.setText(row.viewKey, row.note.n, text)
-        onCommitted: row.store.closeDrawing(row.viewKey)
-        onActiveFocusChanged: {
-            if (activeFocus)
-                row.store.setEditing(row.viewKey, row.note.n)
-            else if (row.store.isEditing(row.viewKey, row.note.n))
-                row.store.setEditing("", 0)
-        }
+        marked: row.shown
+        onPressed: row.review.showNote(row.note.n)
+        onCommitted: if (row.shown) row.review.hideNote()
         Component.onCompleted: {
             // Deferred: the Repeater puts the row in the scene only after this runs. The
             // request is taken only then, so a row rebuilt before still gets it.
@@ -44,10 +59,6 @@ RowLayout {
                     if (field && row.store.takeFocus(row.viewKey, row.note.n))
                         field.forceActiveFocus()
                 })
-        }
-        Component.onDestruction: {
-            if (activeFocus && row.store.isEditing(row.viewKey, row.note.n))
-                row.store.setEditing("", 0)
         }
     }
 

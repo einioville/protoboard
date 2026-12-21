@@ -1,9 +1,10 @@
 import QtQuick
 import "Style.js" as Style
 
-// One prototype in the current scenario, at its real size or scaled down to fit, with
-// the reviewer's notes over it. Each prototype is built the first time it is shown and
-// then kept, so going back to one is instant and keeps its state.
+// One prototype in the current scenario, at its real size or scaled down to fit, with the
+// note on show over it: its marks, on the picture of what they were made on. Each prototype
+// is built the first time it is shown and then kept, so going back to one is instant and
+// keeps its state.
 Item {
     id: stage
 
@@ -15,8 +16,8 @@ Item {
     property bool ownsScenario: true
 
     readonly property var proto: review.prototypes.find(p => p.id === protoId) || {}
-    readonly property real canvasWidth: proto.width || review.canvas.width || 400
-    readonly property real canvasHeight: proto.height || review.canvas.height || 300
+    readonly property real canvasWidth: review.canvasSize(protoId).width
+    readonly property real canvasHeight: review.canvasSize(protoId).height
     readonly property real padding: 28
     readonly property real fitScale: Math.min(1, (width - 2 * padding) / canvasWidth,
                                               (height - 2 * padding - 22) / canvasHeight)
@@ -32,9 +33,45 @@ Item {
     readonly property string issues: [backdropError, setupError, currentSlot ? currentSlot.propertyError : ""]
         .filter(e => e.length > 0).join("\n")
     property Item currentSlot: null
+    // The root of the prototype on show, null when it did not load.
+    readonly property Item element: currentSlot ? currentSlot.item : null
 
-    // Saves the component and the notes over it, at full size, as the PNG at `path`,
-    // then calls `done` with whether it was saved.
+    // The capture last taken: {name, result, kept}, `result` its picture once it is grabbed.
+    // It is shown from memory and written once `kept`, after the stroke that began with it,
+    // which the writing would hold up.
+    property var taken: null
+    property url takenUrl
+
+    // Captures the prototype as it is now, for a note on it: its state at once, its picture
+    // with the next frame. Returns the capture's name, "" when there is none.
+    function capture(view) {
+        const shot = { name: review.session.capture(element, view), result: null, kept: false }
+        if (shot.name === "")
+            return ""
+        taken = shot
+        takenUrl = ""
+        content.grabToImage(result => {
+            shot.result = result
+            if (taken === shot)
+                takenUrl = result.url
+            if (shot.kept)
+                savePicture(shot)
+        })
+        return shot.name
+    }
+    function keepCapture() {
+        if (!taken || taken.kept)
+            return
+        taken.kept = true
+        review.session.keepCapture()
+        if (taken.result)
+            savePicture(taken)
+    }
+    // One that cannot be saved is taken again on submit (Review.conclude()).
+    function savePicture(shot) { shot.result.saveToFile(review.session.picturePath(shot.name)) }
+
+    // Saves the component, without the notes, at full size as the PNG at `path`, then calls
+    // `done` with whether it was saved.
     function snapshot(path, done) {
         let called = false
         const finish = ok => {
@@ -48,7 +85,7 @@ Item {
         grabTimeout.restart()
         // A grab that comes back after its timeout writes nothing: a newer one may have
         // saved the same file since.
-        if (!frame.grabToImage(result => {
+        if (!content.grabToImage(result => {
             if (!called)
                 finish(result.saveToFile(path))
         }))
@@ -117,161 +154,188 @@ Item {
         height: stage.canvasHeight
         scale: stage.shownScale
 
-        Rectangle {
+        // What a capture's picture is of: the prototype and what it sits on.
+        Item {
+            id: content
             anchors.fill: parent
-            color: stage.review.canvas.background || "transparent"
-        }
 
-        Loader {
-            anchors.fill: parent
-            active: !!stage.review.canvas.backdrop
-            source: active ? stage.review.session.url(stage.review.canvas.backdrop) : ""
-            onStatusChanged: stage.backdropError = status === Loader.Error
-                ? qsTr("The backdrop %1 did not load: %2").arg(stage.review.canvas.backdrop).arg(stage.loadError(source))
-                : ""
-        }
-
-        // The scenario's setup file, made anew on every switch of scenario (after the
-        // session has fed the new scenario's sources), even when two scenarios share it.
-        Repeater {
-            model: stage.ownsScenario ? [stage.review.scenarioId] : []
-            onItemAdded: (index, item) => stage.setup = item
+            Rectangle {
+                anchors.fill: parent
+                color: stage.review.canvas.background || "transparent"
+            }
 
             Loader {
-                required property string modelData
-                readonly property string file: (stage.review.scenarios.find(s => s.id === modelData) || {}).setup || ""
-                property string error: ""
-
-                active: file.length > 0
-                source: active ? stage.review.session.url(file) : ""
-                onStatusChanged: error = status === Loader.Error
-                    ? qsTr("The setup %1 did not load: %2").arg(file).arg(stage.loadError(source))
+                anchors.fill: parent
+                active: !!stage.review.canvas.backdrop
+                source: active ? stage.review.session.url(stage.review.canvas.backdrop) : ""
+                onStatusChanged: stage.backdropError = status === Loader.Error
+                    ? qsTr("The backdrop %1 did not load: %2").arg(stage.review.canvas.backdrop).arg(stage.loadError(source))
                     : ""
+            }
+
+            // The scenario's setup file, made anew on every switch of scenario (after the
+            // session has fed the new scenario's sources), even when two scenarios share it.
+            Repeater {
+                model: stage.ownsScenario ? [stage.review.scenarioId] : []
+                onItemAdded: (index, item) => stage.setup = item
+
+                Loader {
+                    required property string modelData
+                    readonly property string file: (stage.review.scenarios.find(s => s.id === modelData) || {}).setup || ""
+                    property string error: ""
+
+                    active: file.length > 0
+                    source: active ? stage.review.session.url(file) : ""
+                    onStatusChanged: error = status === Loader.Error
+                        ? qsTr("The setup %1 did not load: %2").arg(file).arg(stage.loadError(source))
+                        : ""
+                }
+            }
+
+            Repeater {
+                id: slots
+                model: stage.review.prototypes
+
+                Item {
+                    id: slot
+
+                    required property var modelData
+                    readonly property bool current: modelData.id === stage.protoId
+                    readonly property Item item: loader.item
+                    property bool built: current
+                    property string error: ""
+                    // Which of the scenario's `properties` the prototype has no property for.
+                    property string propertyError: ""
+                    // A type of the host's modules, made once, when the slot is first built:
+                    // the Loader's sourceComponent then never changes under what it loaded.
+                    readonly property string typeName: slot.modelData.type || ""
+                    readonly property Component typeComponent: slot.built && slot.typeName ? stage.typeComponent(slot.typeName) : null
+                    // Whether the prototype declares `scenario`, read once it loads: a
+                    // binding testing it would read the property the Binding writes.
+                    property bool takesScenario: false
+                    // A Binding per property any scenario set on this prototype, by name.
+                    property var overrides: new Map()
+
+                    // Sets the scenario's `properties` on the prototype's root, and puts back
+                    // those an earlier scenario set and this one does not.
+                    function applyProperties() {
+                        const item = loader.item
+                        if (!item)
+                            return
+                        const properties = stage.review.scenario.properties || {}
+                        const names = Object.keys(properties)
+                        for (const [name, binding] of overrides) {
+                            if (!names.includes(name))
+                                binding.when = false
+                        }
+                        const problems = []
+                        for (const name of names) {
+                            const value = properties[name]
+                            // Checked against the property itself (it exists, is writable, and
+                            // the value converts to its type): a Binding would drop a value it
+                            // cannot write without a word.
+                            // The value goes in as checkProperty() converted it, so the prototype
+                            // shows what the check passed ("false" as false, not as true).
+                            const checked = stage.review.session.checkProperty(item, name, value)
+                            if (checked.error.length > 0) {
+                                problems.push(slot.modelData.id + " " + checked.error)
+                                const stale = overrides.get(name)
+                                if (stale)
+                                    stale.when = false
+                                continue
+                            }
+                            let binding = overrides.get(name)
+                            if (binding) {
+                                binding.value = checked.value
+                                binding.when = true
+                            } else {
+                                overrides.set(name, propertyBinding.createObject(slot, { target: item, property: name, value: checked.value, when: true }))
+                            }
+                        }
+                        propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
+                    }
+
+                    anchors.fill: parent
+                    visible: current
+                    onCurrentChanged: {
+                        if (current) {
+                            built = true
+                            stage.currentSlot = slot
+                        }
+                    }
+                    Component.onCompleted: if (current) stage.currentSlot = slot
+
+                    Connections {
+                        target: stage.review
+                        function onScenarioChanged() { slot.applyProperties() }
+                    }
+
+                    Loader {
+                        id: loader
+                        anchors.fill: parent
+                        active: slot.built
+                        source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
+                        sourceComponent: slot.typeComponent
+                        onStatusChanged: {
+                            if (status !== Loader.Error)
+                                return
+                            slot.error = slot.typeName
+                                ? (slot.typeComponent.errorString().trim()
+                                   || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
+                                : stage.loadError(source)
+                        }
+                        onLoaded: {
+                            slot.takesScenario = "scenario" in item
+                            slot.applyProperties()
+                        }
+                    }
+
+                    Binding {
+                        target: loader.item
+                        property: "scenario"
+                        value: stage.review.scenario.data || ({})
+                        when: slot.takesScenario && loader.status === Loader.Ready
+                    }
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        visible: slot.error.length > 0
+                        text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file || slot.typeName).arg(slot.error)
+                        color: Style.danger
+                        font.pixelSize: Style.font
+                        font.family: "monospace"
+                        wrapMode: Text.Wrap
+                    }
+                }
             }
         }
 
-        Repeater {
-            id: slots
-            model: stage.review.prototypes
+        // The picture of the note on show. On the window's own colour, as the prototype is,
+        // so one with see-through parts does not show the prototype behind it.
+        Rectangle {
+            anchors.fill: parent
+            visible: stage.annotatable && picture.status === Image.Ready
+            color: Style.window
 
-            Item {
-                id: slot
+            Image {
+                id: picture
 
-                required property var modelData
-                readonly property bool current: modelData.id === stage.protoId
-                property bool built: current
-                property string error: ""
-                // Which of the scenario's `properties` the prototype has no property for.
-                property string propertyError: ""
-                // A type of the host's modules, made once, when the slot is first built:
-                // the Loader's sourceComponent then never changes under what it loaded.
-                readonly property string typeName: slot.modelData.type || ""
-                readonly property Component typeComponent: slot.built && slot.typeName ? stage.typeComponent(slot.typeName) : null
-                // Whether the prototype declares `scenario`, read once it loads: a
-                // binding testing it would read the property the Binding writes.
-                property bool takesScenario: false
-                // A Binding per property any scenario set on this prototype, by name.
-                property var overrides: new Map()
-
-                // Sets the scenario's `properties` on the prototype's root, and puts back
-                // those an earlier scenario set and this one does not.
-                function applyProperties() {
-                    const item = loader.item
-                    if (!item)
-                        return
-                    const properties = stage.review.scenario.properties || {}
-                    const names = Object.keys(properties)
-                    for (const [name, binding] of overrides) {
-                        if (!names.includes(name))
-                            binding.when = false
-                    }
-                    const problems = []
-                    for (const name of names) {
-                        const value = properties[name]
-                        // Checked against the property itself (it exists, is writable, and
-                        // the value converts to its type): a Binding would drop a value it
-                        // cannot write without a word.
-                        // The value goes in as checkProperty() converted it, so the prototype
-                        // shows what the check passed ("false" as false, not as true).
-                        const checked = stage.review.session.checkProperty(item, name, value)
-                        if (checked.error.length > 0) {
-                            problems.push(slot.modelData.id + " " + checked.error)
-                            const stale = overrides.get(name)
-                            if (stale)
-                                stale.when = false
-                            continue
-                        }
-                        let binding = overrides.get(name)
-                        if (binding) {
-                            binding.value = checked.value
-                            binding.when = true
-                        } else {
-                            overrides.set(name, propertyBinding.createObject(slot, { target: item, property: name, value: checked.value, when: true }))
-                        }
-                    }
-                    propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
-                }
+                readonly property string name: stage.annotatable ? stage.review.pictured : ""
 
                 anchors.fill: parent
-                visible: current
-                onCurrentChanged: {
-                    if (current) {
-                        built = true
-                        stage.currentSlot = slot
-                    }
-                }
-                Component.onCompleted: if (current) stage.currentSlot = slot
-
-                Connections {
-                    target: stage.review
-                    function onScenarioChanged() { slot.applyProperties() }
-                }
-
-                Loader {
-                    id: loader
-                    anchors.fill: parent
-                    active: slot.built
-                    source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
-                    sourceComponent: slot.typeComponent
-                    onStatusChanged: {
-                        if (status !== Loader.Error)
-                            return
-                        slot.error = slot.typeName
-                            ? (slot.typeComponent.errorString().trim()
-                               || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
-                            : stage.loadError(source)
-                    }
-                    onLoaded: {
-                        slot.takesScenario = "scenario" in item
-                        slot.applyProperties()
-                    }
-                }
-
-                Binding {
-                    target: loader.item
-                    property: "scenario"
-                    value: stage.review.scenario.data || ({})
-                    when: slot.takesScenario && loader.status === Loader.Ready
-                }
-
-                Text {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    visible: slot.error.length > 0
-                    text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file || slot.typeName).arg(slot.error)
-                    color: Style.danger
-                    font.pixelSize: Style.font
-                    font.family: "monospace"
-                    wrapMode: Text.Wrap
-                }
+                mipmap: true
+                source: name === "" ? ""
+                    : stage.taken && stage.taken.name === name ? stage.takenUrl
+                    : stage.review.session.hasCapture(name) ? stage.review.session.pictureUrl(name) : ""
             }
         }
 
         AnnotationLayer {
             anchors.fill: parent
+            visible: stage.annotatable
             review: stage.review
             viewKey: stage.viewKey
-            editable: stage.annotatable
         }
     }
 
@@ -295,8 +359,8 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 10
-        text: qsTr("%1 × %2 · %3 %").arg(stage.canvasWidth).arg(stage.canvasHeight)
-                  .arg(Math.round(stage.shownScale * 100))
+        text: (picture.name !== "" && stage.review.store.shown ? qsTr("note %1, as it was then · ").arg(stage.review.store.shownN) : "")
+              + qsTr("%1 × %2 · %3 %").arg(stage.canvasWidth).arg(stage.canvasHeight).arg(Math.round(stage.shownScale * 100))
         color: Style.faint
         font.pixelSize: Style.smallFont
     }
