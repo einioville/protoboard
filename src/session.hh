@@ -47,6 +47,8 @@ class Session : public QObject {
     Q_PROPERTY(bool checking READ checking CONSTANT)
     // Bumped whenever what sources() or sourceErrors() return changes.
     Q_PROPERTY(int sourcesRev READ sourcesRev NOTIFY sourcesChanged)
+    // Whether the keyboard is in a prototype's open menu or list (Popups::choosing()).
+    Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
 
 public:
     // `sources`: the host's adapters, already checked by open().
@@ -60,6 +62,7 @@ public:
     QString draftNotice() const { return m_draftNotice; }
     bool checking() const { return m_checking; }
     int sourcesRev() const { return m_sourcesRev; }
+    bool choosing() const { return m_popups.choosing(); }
 
     // A file of the round, given relative to its folder, as a URL QML can load.
     Q_INVOKABLE QUrl url(const QString &relative) const;
@@ -108,9 +111,11 @@ public:
 
     // Shows the popups of `prototype` in `layer` from now on, instead of in the window's
     // `overlay` (Popups::host()).
-    Q_INVOKABLE void hostPopups(QQuickItem *prototype, QQuickItem *layer, QQuickItem *overlay) { m_popups.host(prototype, layer, overlay); }
-    // Closes the popup of `layer` that Esc would close in the app; false when there is none.
-    Q_INVOKABLE bool escapePopup(QQuickItem *layer) const { return m_popups.escape(layer); }
+    Q_INVOKABLE void hostPopups(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay) {
+        m_popups.host(prototype, holder, layer, overlay);
+    }
+    // Esc for the prototype with the keyboard, if it has a popup open; whether it took it.
+    Q_INVOKABLE bool escapePopup() { return m_popups.escape(); }
 
     // Whether `value` can go into property `name` of `object` (a prototype's root):
     // {error, value}, `error` saying why not (no such property, read-only, or the value
@@ -127,6 +132,7 @@ public:
 
 signals:
     void sourcesChanged();
+    void choosingChanged();
 
 private:
     // "" when written, else why not.

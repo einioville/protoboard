@@ -398,21 +398,6 @@ bool saysNothing(const QObject *object, const char *name) {
         && ((qstrcmp(name, "visible") == 0 && !parent->isVisible()) || (qstrcmp(name, "enabled") == 0 && !parent->isEnabled()));
 }
 
-// The property as a state has it: an open popup's position is the one in what it is shown
-// for, which its own `x` and `y` are not once it is on the stage (Popups).
-QVariant read(const QObject *object, const QMetaProperty &property) {
-    const char *name = property.name();
-    if (const bool isX = qstrcmp(name, "x") == 0; isX || qstrcmp(name, "y") == 0) {
-        const QQuickItem *popupItem = popupItemOf(object);
-        const auto *around = popupItem ? object->property("parent").value<QQuickItem *>() : nullptr;
-        if (around && popupItem->parentItem()) {
-            const QPointF at = around->mapFromItem(popupItem->parentItem(), popupItem->position());
-            return isX ? at.x() : at.y();
-        }
-    }
-    return property.read(object);
-}
-
 // What mostly follows from the rest (a text's width, a page's visibility): written only when
 // it still differs once the rest is in place, since writing it is not the same as its
 // following (an item given a width no longer takes its text's).
@@ -479,7 +464,7 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
     }
     const auto write = [&](QObject *object, const QMetaProperty &property, const QJsonValue &saved) {
         if (saved.isUndefined() || saysNothing(object, property.name())
-            || same(encode(read(object, property), tree), saved)) {
+            || same(encode(property.read(object), tree), saved)) {
             return;
         }
         // Its binding brings it back once what it reads is back. Of the properties that lose
@@ -548,7 +533,7 @@ QJsonObject UiState::capture(QObject *root) {
             if (saysNothing(object, property.name())) {
                 continue;
             }
-            if (const QJsonValue value = encode(read(object, property), tree); !value.isUndefined()) {
+            if (const QJsonValue value = encode(property.read(object), tree); !value.isUndefined()) {
                 values.insert(QLatin1String(property.name()), value);
             }
         }

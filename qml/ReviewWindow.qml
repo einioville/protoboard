@@ -12,7 +12,10 @@ ApplicationWindow {
 
     required property var session
     readonly property Review review: Review { session: win.session; window: win }
-    readonly property bool typing: activeFocusItem !== null && ("cursorPosition" in activeFocusItem)
+    // Into a field, unless it is in a prototype no longer on show, which leaves it the keyboard.
+    readonly property bool typing: activeFocusItem !== null && activeFocusItem.visible && ("cursorPosition" in activeFocusItem)
+    // Whether the keys are the review's: letters and arrows choose in a prototype's open list.
+    readonly property bool free: !typing && !(review.mode === "use" && session.choosing)
 
     width: 1600
     height: 980
@@ -48,25 +51,25 @@ ApplicationWindow {
         enabled: !win.typing
         onActivated: win.review.undo()
     }
-    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.review.mode = "use" }
-    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.review.mode = "draw" }
-    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.review.mode = "pin" }
-    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.review.mode = "erase" }
-    Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.review.step(1) }
-    Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.review.step(-1) }
+    Shortcut { sequence: "1"; enabled: win.free; onActivated: win.review.mode = "use" }
+    Shortcut { sequence: "2"; enabled: win.free; onActivated: win.review.mode = "draw" }
+    Shortcut { sequence: "3"; enabled: win.free; onActivated: win.review.mode = "pin" }
+    Shortcut { sequence: "4"; enabled: win.free; onActivated: win.review.mode = "erase" }
+    Shortcut { sequence: "PgDown"; enabled: win.free; onActivated: win.review.step(1) }
+    Shortcut { sequence: "PgUp"; enabled: win.free; onActivated: win.review.step(-1) }
     Shortcut { sequence: "Ctrl+PgDown"; onActivated: win.review.stepScenario(1) }
     Shortcut { sequence: "Ctrl+PgUp"; onActivated: win.review.stepScenario(-1) }
-    Shortcut { sequence: "K"; enabled: !win.typing; onActivated: win.review.toggleKeep() }
-    Shortcut { sequence: "C"; enabled: !win.typing; onActivated: win.review.toggleCompare() }
-    Shortcut { sequence: "Shift+PgDown"; enabled: !win.typing; onActivated: win.review.stepCompare(1) }
-    Shortcut { sequence: "Shift+PgUp"; enabled: !win.typing; onActivated: win.review.stepCompare(-1) }
-    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: win.review.toggleData() }
+    Shortcut { sequence: "K"; enabled: win.free; onActivated: win.review.toggleKeep() }
+    Shortcut { sequence: "C"; enabled: win.free; onActivated: win.review.toggleCompare() }
+    Shortcut { sequence: "Shift+PgDown"; enabled: win.free; onActivated: win.review.stepCompare(1) }
+    Shortcut { sequence: "Shift+PgUp"; enabled: win.free; onActivated: win.review.stepCompare(-1) }
+    Shortcut { sequence: "D"; enabled: win.free; onActivated: win.review.toggleData() }
     Shortcut {
         sequence: "Esc"
         onActivated: {
             // Not forceActiveFocus() on the content item: up to Qt 6.8 that is a focus scope,
             // and gives the keyboard right back to the field.
-            if (win.review.mode === "use" && win.review.stage.escapePopup())
+            if (win.session.escapePopup())
                 return
             if (win.typing)
                 win.activeFocusItem.focus = false

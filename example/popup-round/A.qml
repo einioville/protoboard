@@ -60,10 +60,11 @@ Rectangle {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: 300
+        title: qsTr("Remove the heater?")
         modal: true
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: Label {
-            text: qsTr("Remove the living room heater? Its schedule goes with it.")
+            text: qsTr("Living room heater. Its schedule goes with it.")
             wrapMode: Text.Wrap
         }
     }

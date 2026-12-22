@@ -75,10 +75,17 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   the middle of a stroke, it would file the note under the new one.
 - **Prototypes' popups are moved out of the window's overlay** (`popups.cpp`) into a layer in
   their `Stage` slot, so they are drawn on, captured and hidden with it. There Qt no longer
-  closes them on a press outside or on Esc, nor keeps input from what a modal one is over: a
-  `Behind` item under each does. It takes hover only for a modal one, since whatever takes
-  hover, accepted or not, keeps it from its siblings. Qt places a popup within an area of the
-  overlay's size round its item's parent, so the layer has that size.
+  closes them on a press outside, nor keeps input from what a modal one is over: a `Behind`
+  item under each does. It takes hover only for a modal one, since whatever takes hover,
+  accepted or not, keeps it from its siblings.
+- **A popup must not notice that it is out of the overlay.** Qt computes its `x` and `y` as if
+  its item's parent had the window's coordinates, so the layer always has them; a popup is
+  scaled, or moved over to the prototype, only by its item's `transform`. The styles' dialogs
+  show their title only while that item is a child of `Overlay.overlay`, so its signals are
+  blocked while it moves, or their bindings would look again.
+- **Esc goes to a prototype with an open popup first** (`Popups::escape()`), item by item from
+  the one with the keyboard, since a combo box closes its own list. In an open menu or list
+  the letter keys are the prototype's too (`Session.choosing`).
 - **The window has no `palette`**: prototypes' controls inherit the window's, and popups only
   that. The review's own tooltips (`Tip`, not the attached `ToolTip`, which the prototypes
   share) and scroll bars set their colours.

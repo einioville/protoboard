@@ -351,6 +351,7 @@ QVariantMap withoutOrphans(QVariantMap draft, const QJsonObject &round) {
 
 Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *parent)
     : QObject(parent), m_dir(dir), m_checking(checking) {
+    connect(&m_popups, &Popups::choosingChanged, this, &Session::choosingChanged);
     // The round's lock comes first, before anything is read or written: two windows on one
     // round would overwrite each other's draft and answer, and two checks each other's
     // renders and report, even one that only reports a broken round.json.

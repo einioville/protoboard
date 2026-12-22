@@ -92,9 +92,10 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   folder are available to it by name, so a prototype can be split into parts. Its root is
   an `Item`; a `Window`, a `Popup` or a `QtObject` fails the check, so put it inside one.
 - What a prototype opens with a `Popup` (a menu, a combo box's list, a dialog, a tooltip) shows
-  over it on the stage and in the images, placed as if the prototype were in the middle of
-  the app's window; what does not fit on the canvas is cut off in the images. To have one
-  in a check's renders, give it a scenario that opens it.
+  over it on the stage and in the images. One placed in the window (`Overlay.overlay`) is
+  where it would be with the prototype in the middle of the window. What does not fit on
+  the canvas is cut off in the images. To have one in a check's renders, give it a
+  scenario that opens it.
 
 ## Data sources
 

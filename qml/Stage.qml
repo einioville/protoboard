@@ -73,9 +73,6 @@ Item {
         }
     }
 
-    // What Esc does in the app, when the prototype has a popup open. Returns whether it had.
-    function escapePopup() { return !!currentSlot && review.session.escapePopup(currentSlot.popups) }
-
     // Saves the component, without the notes, at full size as the PNG at `path`, then calls
     // `done` with whether it was saved.
     function snapshot(path, done) {
@@ -213,7 +210,6 @@ Item {
                     // Which of the scenario's `properties` the prototype has no property for.
                     property string propertyError: ""
                     property bool notAnItem: false
-                    readonly property alias popups: popups
                     // A type of the host's modules, made once, when the slot is first built:
                     // the Loader's sourceComponent then never changes under what it loaded.
                     readonly property string typeName: slot.modelData.type || ""
@@ -278,41 +274,44 @@ Item {
                         function onScenarioChanged() { slot.applyProperties() }
                     }
 
-                    Loader {
-                        id: loader
-                        anchors.fill: parent
-                        active: slot.built && !slot.notAnItem
-                        source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
-                        sourceComponent: slot.typeComponent
-                        onStatusChanged: {
-                            if (status !== Loader.Error)
-                                return
-                            slot.error = slot.typeName
-                                ? (slot.typeComponent.errorString().trim()
-                                   || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
-                                : stage.loadError(source)
-                        }
-                        onLoaded: {
-                            // A Window, a Popup or a QtObject loads too, with nothing on the
-                            // canvas to show for it.
-                            if (!(item instanceof Item)) {
-                                slot.error = qsTr("its root is not an Item, so there is nothing to show; put it inside one")
-                                Qt.callLater(() => slot.notAnItem = true)
-                                return
+                    // Has the prototype alone in it, and no size of its own (Popups::host()).
+                    Item {
+                        id: holder
+
+                        Loader {
+                            id: loader
+                            width: slot.width
+                            height: slot.height
+                            active: slot.built && !slot.notAnItem
+                            source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
+                            sourceComponent: slot.typeComponent
+                            onStatusChanged: {
+                                if (status !== Loader.Error)
+                                    return
+                                slot.error = slot.typeName
+                                    ? (slot.typeComponent.errorString().trim()
+                                       || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
+                                    : stage.loadError(source)
                             }
-                            stage.review.session.hostPopups(item, popups, popups.Overlay.overlay)
-                            slot.takesScenario = "scenario" in item
-                            slot.applyProperties()
+                            onLoaded: {
+                                // A Window, a Popup or a QtObject loads too, with nothing on the
+                                // canvas to show for it.
+                                if (!(item instanceof Item)) {
+                                    slot.error = qsTr("its root is not an Item, so there is nothing to show; put it inside one")
+                                    Qt.callLater(() => slot.notAnItem = true)
+                                    return
+                                }
+                                stage.review.session.hostPopups(item, holder, popups, popups.Overlay.overlay)
+                                slot.takesScenario = "scenario" in item
+                                slot.applyProperties()
+                            }
                         }
                     }
 
-                    // The prototype's open popups (src/popups.hh).
+                    // The prototype's open popups, which Popups gives its place.
                     Item {
                         id: popups
                         readonly property bool live: !stage.annotatable || stage.review.mode === "use"
-                        anchors.centerIn: parent
-                        width: Overlay.overlay ? Overlay.overlay.width : 0
-                        height: Overlay.overlay ? Overlay.overlay.height : 0
                     }
 
                     Binding {
