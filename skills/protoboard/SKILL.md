@@ -25,7 +25,8 @@ sources the host declares (the adapters its `main.cpp` passes to `protoboard::op
 
 Read the element's code and every place it is used. Write down:
 
-- the **canvas**: its size where it lives (in a layout, compute it), and what it sits on;
+- the **canvas**: its size where it lives (in a layout, compute it), what it sits on, and
+  whether it is the app's whole window (a page) or a part of it;
 - the **data** it shows and where that comes from (properties, singletons, models). For
   data from singletons or models, find the **source** the host declares for each. When
   one is missing, add its adapter to the host once, in C++ (README: *Feeding the app's

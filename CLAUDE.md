@@ -83,6 +83,13 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   scaled, or moved over to the prototype, only by its item's `transform`. The styles' dialogs
   show their title only while that item is a child of `Overlay.overlay`, so its signals are
   blocked while it moves, or their bindings would look again.
+- **A popup whose parent is the window may be placed there by the window or by an item**
+  (`mapToItem()`), and only its position when it opens tells which (`Popups::placeOf()`).
+  What was decided stays with the popup (`PopupPlace`) and in its state, since once it is
+  dragged the position says nothing.
+- **At the edges of a canvas that is the whole window** (`canvas.window`) `keptInside()` does what
+  `QQuickPopupPositioner` does at a window's. To check a change of it, open the same popups in
+  a plain `ApplicationWindow` of the canvas's size and compare where they are.
 - **Esc goes to a prototype with an open popup first** (`Popups::escape()`), item by item from
   the one with the keyboard, since a combo box closes its own list. In an open menu or list
   the letter keys are the prototype's too (`Session.choosing`).

@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -38,6 +39,9 @@ bool has(const QQuickItem *item, const QQuickItem *descendant) {
 }
 
 QQuickItem *parentOf(const QObject *popup) { return popup->property("parent").value<QQuickItem *>(); }
+QQuickItem *centreOf(const QObject *popup) {
+    return QQmlProperty(const_cast<QObject *>(popup), QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>();
+}
 
 // A transform for a popup's item, "Matrix4x4" having no public class.
 std::unique_ptr<QObject> newTransform(const QQuickItem *item) {
@@ -50,16 +54,62 @@ std::unique_ptr<QObject> newTransform(const QQuickItem *item) {
     return std::unique_ptr<QObject>(component.create());
 }
 
+// Whether the popup is placed in the window rather than at an item of the prototype in `canvas`.
+bool isForWindow(const QObject *popup, const QQuickItem *canvas, const QQuickItem *overlay) {
+    const QQuickItem *around = parentOf(popup);
+    return !around || around == overlay || around->isAncestorOf(canvas) || centreOf(popup) == overlay
+        || popup->inherits("QQuickDrawer");
+}
+
+// Which edge of the window it goes by along one axis, as far as its place tells: -1 for the left
+// or top one, 1 for the other, 0 when it is centred.
+int sideOf(double at, double size, double room) {
+    const double after = room - at - size;
+    return std::abs(at - after) <= 2 ? 0 : at < after ? -1 : 1;
+}
+
+// `rect`, where an open popup is on a canvas that is the app's whole window, as Qt would have
+// it there: what QQuickPopupPositioner does at the edges of a window, but for a popup that is
+// larger than it.
+QRectF keptInside(const QObject *popup, const QQuickItem *canvas, QRectF rect) {
+    const QQuickItem *around = parentOf(popup);
+    const bool list = around && around->inherits("QQuickComboBox");
+    const bool tip = popup->inherits("QQuickToolTip");
+    const bool submenu = popup->inherits("QQuickMenu") && popup->property("cascade").toBool() && isPopup(popup->parent())
+        && popup->parent()->inherits("QQuickMenu");
+    const auto along = [&](double at, double size, double room, bool flips, double from, double to, double before, double after) {
+        const double low = std::max(0.0, before), high = room - std::max(0.0, after);
+        const auto inside = [&](double start) { return std::min(start + size, high) - std::max(start, low); };
+        if (flips && (at < low || at + size > high)) {
+            if (const double flipped = from + to - at - size; inside(flipped) > inside(at)) {
+                at = flipped;
+            }
+        }
+        if (before >= 0 && at < low) {
+            at = low;
+        }
+        if (after >= 0 && at + size > high) {
+            at = high - size;
+        }
+        if (flips && size <= high - low) {
+            at = std::clamp(at, low, high - size);
+        }
+        return at;
+    };
+    const QRectF at = around ? canvas->mapRectFromItem(around, QRectF(QPointF(), around->size())) : QRectF();
+    const auto margin = [&](const char *name) { return popup->property(name).toDouble(); };
+    rect.moveTo(along(rect.x(), rect.width(), canvas->width(), submenu || tip, at.left(), at.right(), margin("leftMargin"), margin("rightMargin")),
+                along(rect.y(), rect.height(), canvas->height(), list || tip, at.top(), at.bottom(), margin("topMargin"), margin("bottomMargin")));
+    return rect;
+}
+
 // Under one open popup and over all else of the prototype: what the overlay does with input
 // that did not go into the popup. Gone when the popup's own item leaves the layer.
 class Behind : public QQuickItem {
 public:
-    Behind(QObject *popup, QQuickItem *popupItem, QQuickItem *dimmer, QQuickItem *layer)
-        : QQuickItem(layer), m_popup(popup), m_item(popupItem), m_dimmer(dimmer) {
+    Behind(QObject *popup, QQuickItem *popupItem, const PopupPlace &place, QQuickItem *layer)
+        : QQuickItem(layer), m_popup(popup), m_item(popupItem), m_place(place) {
         setAcceptedMouseButtons(Qt::AllButtons);
-        // Only then: whether it takes an event or not, no item beside it gets any hover, and a
-        // tooltip would lose the button it is for.
-        setAcceptHoverEvents(popup->property("modal").toBool());
         // As far as the stage is seen, which clips it.
         setPosition(QPointF(-kFar, -kFar));
         setSize(QSizeF(2 * kFar, 2 * kFar));
@@ -72,6 +122,16 @@ public:
     QObject *popup() const { return m_popup; }
     QQuickItem *item() const { return m_item; }
     bool headerShown() const { return m_headerShown; }
+    bool isDimmed() const { return m_dimmer && m_dimmer->parentItem() == parentItem(); }
+
+    // Takes in what dims the rest, to go right under the popup's item.
+    void dimWith(QQuickItem *dimmer) {
+        m_dimmer = dimmer;
+        dimmer->setParentItem(parentItem());
+        if (m_item->parentItem() == parentItem()) {
+            dimmer->stackBefore(m_item);
+        }
+    }
 
     // To be called once the popup's item is in the layer.
     void leaveWithPopup() {
@@ -94,25 +154,29 @@ public:
         if (!m_popup || !m_item) {
             return false;
         }
+        // Only for a modal one: whether it takes an event or not, no item beside it gets any
+        // hover, and a tooltip would lose the button it is for.
+        if (const bool modal = m_popup->property("modal").toBool(); modal != acceptHoverEvents()) {
+            setAcceptHoverEvents(modal);
+        }
         const QPointF origin = canvas->mapToScene(QPointF());
         const double scale = canvas->mapToScene(QPointF(1, 0)).x() - origin.x();
-        QPointF shift;
-        const QQuickItem *around = parentOf(m_popup);
-        const auto *centre = QQmlProperty(m_popup, QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>();
-        const bool drawer = m_popup->inherits("QQuickDrawer");
-        if (drawer || centre == overlay || !around || around == overlay || around->isAncestorOf(canvas)) {
-            // For the window, not for an item in it: shown as in one with the prototype in its
-            // middle, or a drawer with the prototype at its edge.
-            const QSizeF room(canvas->width() - overlay->width(), canvas->height() - overlay->height());
-            QPointF offset(std::round(room.width() / 2), std::round(room.height() / 2));
-            if (drawer) {
-                const int edge = m_popup->property("edge").toInt();
-                offset = QPointF(edge == Qt::RightEdge ? room.width() : 0, edge == Qt::BottomEdge ? room.height() : 0);
+        const QPointF position = m_item->position();
+        // On the canvas, at its size.
+        QRectF rect(QPointF(), m_item->size());
+        if (!m_place.atItem && isForWindow(m_popup, canvas, overlay)) {
+            const auto over = [](int side, double room) { return side == 0 ? std::round(room / 2) : side < 0 ? 0 : room; };
+            rect.moveTo(position + QPointF(over(m_place.sideX, canvas->width() - overlay->width()),
+                                           over(m_place.sideY, canvas->height() - overlay->height())));
+        } else if (centreOf(m_popup)) {
+            rect.moveCenter((position + rect.center() - origin) / scale);
+        } else {
+            rect.moveTo((position - origin) / scale);
+            if (parentItem()->property("windowed").toBool()) {
+                rect = keptInside(m_popup, canvas, rect);
             }
-            shift = origin + (m_item->position() + offset) * scale - m_item->position();
-        } else if (centre) {
-            shift = QPointF(m_item->width(), m_item->height()) * (1 - scale) / 2;
         }
+        const QPointF shift = origin + rect.topLeft() * scale - position;
         // Qt gives the dimmer the window's size; the canvas may go past it.
         if (m_dimmer) {
             const QRectF all = QRectF(QPointF(), overlay->size()).united(QRectF(origin, canvas->size() * scale));
@@ -189,6 +253,7 @@ private:
     QPointer<QObject> m_popup;
     QPointer<QQuickItem> m_item;
     QPointer<QQuickItem> m_dimmer;
+    const PopupPlace m_place;
     std::unique_ptr<QObject> m_transform;
     QMatrix4x4 m_matrix;
     bool m_headerShown = false;
@@ -224,8 +289,23 @@ void nudge(QQuickItem *item) {
     item->setWidth(width + 1);
     item->setWidth(width);
 }
+// The same for popups of the item itself, whose size the app may go by.
+void nudgeOwn(QQuickItem *item) {
+    const qreal x = item->x();
+    item->setX(x + 1);
+    item->setX(x);
+}
+
+constexpr auto kPlace = "_protoboard_place";
 
 }  // namespace
+
+std::optional<PopupPlace> PopupPlace::of(const QObject *popup) {
+    const QVariant place = popup->property(kPlace);
+    return place.canConvert<PopupPlace>() ? std::optional(place.value<PopupPlace>()) : std::nullopt;
+}
+
+void PopupPlace::keepWith(QObject *popup) const { popup->setProperty(kPlace, QVariant::fromValue(*this)); }
 
 void Popups::host(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay) {
     if (!prototype || !holder || !layer || !overlay || !overlay->window()) {
@@ -280,16 +360,19 @@ void Popups::adopt() {
     }
     bool adopted = false;
     QQuickItem *below = nullptr;
+    QList<QQuickItem *> loose;
     // In stacking order, so a menu goes before the submenu opened from it.
     for (QQuickItem *item : m_overlay->childItems()) {
         QObject *popup = item->QObject::parent();
         if (!isPopup(popup)) {
             below = item;
+            loose << item;
             continue;
         }
         // What dims the rest is the item right under the popup's.
         QQuickItem *dimmer = popup->property("dim").toBool() ? below : nullptr;
         below = nullptr;
+        loose.removeOne(dimmer);
         QQuickItem *layer = layerOf(popup);
         if (!layer) {
             continue;
@@ -297,10 +380,10 @@ void Popups::adopt() {
         toWindow(layer);
         // An item that changes its place gives up the keyboard.
         const bool focused = item->hasActiveFocus();
-        auto *behind = new Behind(popup, item, dimmer, layer);
+        auto *behind = new Behind(popup, item, placeOf(popup, item, layer), layer);
         behind->setZ(item->z());
         if (dimmer) {
-            dimmer->setParentItem(layer);
+            behind->dimWith(dimmer);
         }
         {
             // The styles' dialogs show their title, and have their corners, only while this
@@ -320,10 +403,53 @@ void Popups::adopt() {
         behind->show(layer->parentItem(), m_overlay);
         adopted = true;
     }
+    // One that is made modal while it is open gets what dims the rest only then.
+    if (auto *dimmer = m_overlay->property("_q_dimmerItem").value<QQuickItem *>(); dimmer && loose.contains(dimmer)) {
+        for (const Host &host : std::as_const(m_hosts)) {
+            for (Behind *behind : host.layer ? openIn(host.layer) : QList<Behind *>()) {
+                if (dimmer && !behind->isDimmed() && behind->popup()->property("dim").toBool()) {
+                    behind->dimWith(std::exchange(dimmer, nullptr));
+                    adopted = true;
+                }
+            }
+        }
+    }
     if (adopted) {
         place();
         look();
     }
+}
+
+PopupPlace Popups::placeOf(QObject *popup, const QQuickItem *item, const QQuickItem *layer) {
+    const QQuickItem *canvas = layer->parentItem();
+    if (!isForWindow(popup, canvas, m_overlay)) {
+        return {};
+    }
+    if (popup->inherits("QQuickDrawer")) {
+        const int edge = popup->property("edge").toInt();
+        return {false, edge == Qt::RightEdge ? 1 : -1, edge == Qt::BottomEdge ? 1 : -1};
+    }
+    // A dialog that opened in the middle is still that when it was dragged and opens again.
+    if (const auto known = PopupPlace::of(popup); known && !known->atItem && known->sideX == 0 && known->sideY == 0) {
+        return *known;
+    }
+    PopupPlace place{false, sideOf(item->x(), item->width(), m_overlay->width()), sideOf(item->y(), item->height(), m_overlay->height())};
+    // By the item's place in the window (`button.mapToItem(Overlay.overlay, 0, 0)`), which on the
+    // stage is where the item is shown: there, and not at an edge of the window, which the
+    // stage does not reach.
+    const double scale = canvas->mapToScene(QPointF(1, 0)).x() - canvas->mapToScene(QPointF()).x();
+    constexpr double kNear = 16;
+    const auto atEdge = [](double at, double size, double room) { return at <= 1 || at + size >= room - 1; };
+    place.atItem = place.sideX != 0 && place.sideY != 0 && !atEdge(item->x(), item->width(), m_overlay->width())
+        && !atEdge(item->y(), item->height(), m_overlay->height())
+        && canvas->mapRectToScene(QRectF(QPointF(), canvas->size())).adjusted(-kNear, -kNear, kNear, kNear)
+               .intersects(QRectF(item->position(), item->size() * scale));
+    // The edges are the canvas's only where that is the window; else it is in the middle of one.
+    if (!layer->property("windowed").toBool()) {
+        place.sideX = place.sideY = 0;
+    }
+    place.keepWith(popup);
+    return place;
 }
 
 // A new title has the header look again for where it is (see adopt()), and hide.
@@ -373,6 +499,19 @@ void Popups::place() {
         if (show() || moved || !wasShown) {
             nudge(host.holder);
             nudge(host.layer);  // for one opened from another
+            if (moved || !wasShown) {
+                QList<QQuickItem *> outside;
+                for (const Behind *behind : open) {
+                    QQuickItem *around = parentOf(behind->popup());
+                    if (around && !outside.contains(around) && (around == m_overlay || around->isAncestorOf(host.layer))
+                        && isForWindow(behind->popup(), host.layer->parentItem(), m_overlay)) {
+                        outside << around;
+                    }
+                }
+                for (QQuickItem *around : std::as_const(outside)) {
+                    nudgeOwn(around);
+                }
+            }
             show();
         }
     }
@@ -393,7 +532,8 @@ bool Popups::escape() {
     for (QPointer<QQuickItem> item = window->activeFocusItem(); item && item != end; item = item->parentItem()) {
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QCoreApplication::sendEvent(item, &press);
-        if (press.isAccepted()) {
+        // It may have closed what it was in for good.
+        if (press.isAccepted() || !item) {
             return true;
         }
     }

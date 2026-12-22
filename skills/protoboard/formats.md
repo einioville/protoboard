@@ -52,7 +52,10 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
 - `canvas`: the size the element has where it lives in the app, in its own pixels; every
   prototype is created at this size (a prototype's own `width` / `height` override it).
   `background` is a colour drawn under it; `backdrop` a QML file drawn under it instead, for
-  what the element sits on in the app (a wallpaper, a glass panel's backdrop).
+  what the element sits on in the app (a wallpaper, a glass panel's backdrop). `"window": true`
+  says the canvas is the app's whole window (a page): menus, lists and tooltips then turn
+  round or move inside at its edges, as they do in the app. Leave it out for a part of a
+  window, whose menu may well hang over its edge.
 - `scenarios`: the states every prototype is shown in, each with its fake data, given four
   ways. Use the first that fits:
   - `sources`: data for the host's **data sources** (its singletons, models and histories),
@@ -92,10 +95,13 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   folder are available to it by name, so a prototype can be split into parts. Its root is
   an `Item`; a `Window`, a `Popup` or a `QtObject` fails the check, so put it inside one.
 - What a prototype opens with a `Popup` (a menu, a combo box's list, a dialog, a tooltip) shows
-  over it on the stage and in the images. One placed in the window (`Overlay.overlay`) is
-  where it would be with the prototype in the middle of the window. What does not fit on
-  the canvas is cut off in the images. To have one in a check's renders, give it a
-  scenario that opens it.
+  over it on the stage and in the images. One placed in the window (`Overlay.overlay`), as a
+  centred dialog is, is where it would be with the prototype in the middle of the window;
+  one placed there by an item's position (`mapToItem()`) is at that item. A popup sized by
+  `Overlay.overlay` gets the review window's size, not the app's. What does not fit on the
+  canvas is cut off in the images: give a page `"window": true`, and a part a canvas with
+  room for what it opens. To have a popup in a check's renders, give it a scenario that
+  opens it.
 
 ## Data sources
 
@@ -243,7 +249,8 @@ you need (`grep '"camera"'`) rather than read it whole:
   type, `[i]` for a delegate at that index, `#2` for the second of a name.
 - Every writable property is there, as numbers, strings, `[x, y, z]` for vectors, a colour as
   `#aarrggbb`, a reference to another object as `{"$object": "<path>"}`. State kept elsewhere
-  is not: in a singleton, a C++ item's own members, a JavaScript variable.
+  is not: in a singleton, a C++ item's own members, a JavaScript variable. `$place`, on a
+  popup placed in the window, is for protoboard to put it back.
 
 ## check.json
 
