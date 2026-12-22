@@ -89,9 +89,10 @@ Rectangle {
             focusPolicy: Qt.NoFocus
             hoverEnabled: true
             onClicked: tools.review.thick = !tools.review.thick
-            ToolTip.visible: hovered
-            ToolTip.text: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
-            ToolTip.delay: 500
+            Tip {
+                visible: widthButton.hovered
+                text: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
+            }
 
             background: Rectangle {
                 radius: Style.smallRadius
@@ -117,7 +118,7 @@ Rectangle {
             iconName: "undo"
             tip: qsTr("Undo the last mark of the note on show (Ctrl+Z)")
             enabled: !tools.review.busy && tools.review.store.shown !== null
-            onClicked: tools.review.store.undo()
+            onClicked: tools.review.undo()
         }
     }
 }

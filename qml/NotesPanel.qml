@@ -19,8 +19,44 @@ ScrollView {
     contentWidth: availableWidth
     clip: true
 
+    // The field being typed in stays in view, whichever way it got the keyboard: a new note's
+    // is below the others, and is in its place only once the rows are laid out.
+    readonly property Item typedIn: {
+        const field = Window.activeFocusItem
+        for (let item = field; item; item = item.parent) {
+            if (item === column)
+                return "cursorRectangle" in field ? field : null
+        }
+        return null
+    }
+    onTypedInChanged: Qt.callLater(reveal)
+    function reveal() {
+        if (!typedIn)
+            return
+        const view = contentItem
+        let top = typedIn.mapToItem(column, 0, 0).y
+        let height = typedIn.height
+        if (height > view.height) {
+            top += typedIn.cursorRectangle.y
+            height = typedIn.cursorRectangle.height
+        }
+        const y = Math.max(top + height - view.height, Math.min(top, view.contentY))
+        view.contentY = Math.max(0, Math.min(y, column.height - view.height))
+    }
+    Connections {
+        target: panel.typedIn
+        function onCursorRectangleChanged() { Qt.callLater(panel.reveal) }
+        function onHeightChanged() { Qt.callLater(panel.reveal) }
+    }
+    Connections {
+        target: panel.typedIn ? panel.typedIn.parent : null
+        function onYChanged() { Qt.callLater(panel.reveal) }
+    }
+
     ColumnLayout {
+        id: column
         width: panel.availableWidth
+        onHeightChanged: Qt.callLater(panel.reveal)
         spacing: Style.gap
 
         ColumnLayout {
@@ -72,7 +108,7 @@ ScrollView {
             Layout.fillWidth: true
             Layout.minimumHeight: 64
             placeholderText: qsTr("What do you think of this one as a whole?")
-            onTextChanged: if (activeFocus) panel.store.setProtoNote(panel.review.protoId, text)
+            onTextChanged: panel.store.setProtoNote(panel.review.protoId, text)
 
             function reload() { text = panel.store.proto(panel.review.protoId).note }
             Connections {

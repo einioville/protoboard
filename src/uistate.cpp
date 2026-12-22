@@ -1,21 +1,22 @@
 #include "uistate.hh"
 
+#include "convert.hh"
+
 #include <QColor>
 #include <QDateTime>
 #include <QHash>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QMetaSequence>
 #include <QMetaProperty>
 #include <QPointF>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuaternion>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRectF>
 #include <QRegularExpression>
-#include <QSequentialIterable>
 #include <QSet>
 #include <QSizeF>
 #include <QUrl>
@@ -29,12 +30,6 @@
 namespace protoboard {
 
 namespace {
-
-#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
-using ListView = QMetaSequence::Iterable;
-#else
-using ListView = QSequentialIterable;
-#endif
 
 constexpr auto kFormat = "protoboard-state/1";
 constexpr auto kObjectKey = "$object";  // a reference to an object of the tree, by its path
@@ -311,23 +306,19 @@ std::optional<QVariant> decode(const QJsonValue &json, QMetaType type, const Tre
     }
     if (json.isArray()) {
         // list<int> and its like, an entry at a time.
-        QVariant values(type, nullptr);
-        if (!values.canView<ListView>()) {
+        const QMetaType entryType = entryTypeOf(type);
+        if (!entryType.isValid()) {
             return {};
         }
-        auto entries = values.view<ListView>();
+        QVariantList values;
         for (const QJsonValue &entry : list) {
-            const auto value = decode(entry, entries.metaContainer().valueMetaType(), tree);
+            const auto value = decode(entry, entryType, tree);
             if (!value) {
                 return {};
             }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
-            entries.append(*value);
-#else
-            entries.addValue(*value, ListView::AtEnd);
-#endif
+            values << *value;
         }
-        return values;
+        return listOf(type, values);
     }
     QVariant value = json.toVariant();
     return value.convert(type) ? std::optional(value) : std::nullopt;
@@ -380,13 +371,46 @@ private:
     QHash<const QMetaObject *, QList<QMetaProperty>> m_byType;
 };
 
+// The item a popup is shown with, null for what is no popup.
+const QQuickItem *popupItemOf(const QObject *object) {
+    if (object->inherits("QQuickPopup")) {
+        for (const QObject *child : object->children()) {
+            if (child->inherits("QQuickPopupItem")) {
+                return qobject_cast<const QQuickItem *>(child);
+            }
+        }
+    }
+    return nullptr;
+}
+
 // An item's `visible` and `enabled` read false whenever its parent's do: then they say
-// nothing of the item itself, and written back would hide it for good.
+// nothing of the item itself, and written back would hide it for good. A closed popup's
+// position is where it was last open, or zero, whatever it was given; its own item's is one
+// in the review window.
 bool saysNothing(const QObject *object, const char *name) {
+    if (qstrcmp(name, "x") == 0 || qstrcmp(name, "y") == 0) {
+        const QQuickItem *popupItem = popupItemOf(object);
+        return object->inherits("QQuickPopupItem") || (popupItem && !popupItem->parentItem());
+    }
     const auto *item = qobject_cast<const QQuickItem *>(object);
     const QQuickItem *parent = item ? item->parentItem() : nullptr;
     return parent
         && ((qstrcmp(name, "visible") == 0 && !parent->isVisible()) || (qstrcmp(name, "enabled") == 0 && !parent->isEnabled()));
+}
+
+// The property as a state has it: an open popup's position is the one in what it is shown
+// for, which its own `x` and `y` are not once it is on the stage (Popups).
+QVariant read(const QObject *object, const QMetaProperty &property) {
+    const char *name = property.name();
+    if (const bool isX = qstrcmp(name, "x") == 0; isX || qstrcmp(name, "y") == 0) {
+        const QQuickItem *popupItem = popupItemOf(object);
+        const auto *around = popupItem ? object->property("parent").value<QQuickItem *>() : nullptr;
+        if (around && popupItem->parentItem()) {
+            const QPointF at = around->mapFromItem(popupItem->parentItem(), popupItem->position());
+            return isX ? at.x() : at.y();
+        }
+    }
+    return property.read(object);
 }
 
 // What mostly follows from the rest (a text's width, a page's visibility): written only when
@@ -432,6 +456,11 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
     Properties properties;
     int written = 0;
 
+    // A popup that opens again takes the keyboard, which may be in the note being typed.
+    const auto *rootItem = qobject_cast<QQuickItem *>(root);
+    const QQuickWindow *window = rootItem ? rootItem->window() : nullptr;
+    const QPointer<QQuickItem> typing = window ? window->activeFocusItem() : nullptr;
+
     // An eased property would only set out for its value.
     QList<QPair<QPointer<QObject>, bool>> easing;
     for (const auto &[path, object] : tree.objects) {
@@ -450,7 +479,7 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
     }
     const auto write = [&](QObject *object, const QMetaProperty &property, const QJsonValue &saved) {
         if (saved.isUndefined() || saysNothing(object, property.name())
-            || same(encode(property.read(object), tree), saved)) {
+            || same(encode(read(object, property), tree), saved)) {
             return;
         }
         // Its binding brings it back once what it reads is back. Of the properties that lose
@@ -496,6 +525,9 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
             object->setProperty("enabled", enabled);
         }
     }
+    if (typing && typing != window->contentItem() && !rootItem->isAncestorOf(typing) && !typing->hasActiveFocus()) {
+        typing->forceActiveFocus();
+    }
     return written;
 }
 
@@ -516,7 +548,7 @@ QJsonObject UiState::capture(QObject *root) {
             if (saysNothing(object, property.name())) {
                 continue;
             }
-            if (const QJsonValue value = encode(property.read(object), tree); !value.isUndefined()) {
+            if (const QJsonValue value = encode(read(object, property), tree); !value.isUndefined()) {
                 values.insert(QLatin1String(property.name()), value);
             }
         }

@@ -22,22 +22,8 @@ ApplicationWindow {
     color: Style.window
     title: qsTr("protoboard · %1 · round %2").arg(review.round.title || "").arg(review.round.round || 1)
 
-    palette {
-        window: Style.window
-        windowText: Style.text
-        base: Style.raised
-        text: Style.text
-        button: Style.raised
-        buttonText: Style.text
-        highlight: Style.accent
-        highlightedText: Style.window
-        toolTipBase: Style.raised
-        toolTipText: Style.text
-        placeholderText: Style.faint
-        mid: Style.line
-        dark: Style.faint
-        light: Style.hover
-    }
+    // No palette here, or the prototypes' controls would have it: they inherit the window's,
+    // and their popups take nothing nearer. The review's own parts set the colours they need.
 
     // The window stays until the review has written its answer (Review.cancel()), which
     // then ends the app.
@@ -59,8 +45,8 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: !win.typing && !win.review.busy
-        onActivated: win.review.store.undo()
+        enabled: !win.typing
+        onActivated: win.review.undo()
     }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.review.mode = "use" }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.review.mode = "draw" }
@@ -74,16 +60,18 @@ ApplicationWindow {
     Shortcut { sequence: "C"; enabled: !win.typing; onActivated: win.review.toggleCompare() }
     Shortcut { sequence: "Shift+PgDown"; enabled: !win.typing; onActivated: win.review.stepCompare(1) }
     Shortcut { sequence: "Shift+PgUp"; enabled: !win.typing; onActivated: win.review.stepCompare(-1) }
-    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: win.review.dataToggled() }
+    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: win.review.toggleData() }
     Shortcut {
         sequence: "Esc"
         onActivated: {
-            if (win.typing) {
-                win.contentItem.forceActiveFocus()
-            } else {
-                win.review.hideNote()
-                win.review.mode = "use"
-            }
+            // Not forceActiveFocus() on the content item: up to Qt 6.8 that is a focus scope,
+            // and gives the keyboard right back to the field.
+            if (win.review.mode === "use" && win.review.stage.escapePopup())
+                return
+            if (win.typing)
+                win.activeFocusItem.focus = false
+            else
+                win.review.stepBack()
         }
     }
 

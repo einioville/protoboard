@@ -32,10 +32,11 @@ Flow {
             onClicked: bar.review.show(bar.review.protoId, modelData.id)
 
             Accessible.name: label.text + (noteCount > 0 ? qsTr(", has notes") : "")
-            ToolTip.visible: hovered
-            ToolTip.text: (modelData.description ? modelData.description + "\n" : "")
-                          + qsTr("Ctrl+PgUp / Ctrl+PgDn step through the scenarios")
-            ToolTip.delay: 500
+            Tip {
+                visible: chip.hovered
+                text: (chip.modelData.description ? chip.modelData.description + "\n" : "")
+                      + qsTr("Ctrl+PgUp / Ctrl+PgDn step through the scenarios")
+            }
 
             background: Rectangle {
                 radius: height / 2

@@ -13,6 +13,8 @@ src/session.{hh,cpp}     one round folder: reads round.json and the draft, write
                          feeds the host's data sources each scenario's data and answers their requests
 src/sourceadapter.{hh,cpp}  the host's side of a data source (SourceAdapter), and PropertySource
 src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data library, generators, errors
+src/convert.{hh,cpp}     a round's plain value as the type a property takes
+src/popups.{hh,cpp}      prototypes' popups moved from the window's overlay onto the stage
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
 src/noteimage.{hh,cpp}   a note's image: a capture's picture with that note painted on it
 qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard; check mode's start
@@ -35,7 +37,7 @@ then run it with `PROTOBOARD_QML_DIR=$PWD/qml` so QML edits need no rebuild:
 window, the check mode renders every view: add `--protoboard-check` and
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi`, then look at `example/round/check/`;
 `example/graph-round` and `example/peak-round` exercise the data sources, `example/scene-round`
-the notes on a 3D scene that turns itself back.
+the notes on a 3D scene that turns itself back, `example/popup-round` popups.
 A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURCES`.
 
 ## Invariants and traps
@@ -62,10 +64,26 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   on show takes that one's capture, since it is its picture the reviewer sees.
 - **A note's image is painted from its capture on submit** (`noteimage.cpp`), never grabbed from
   the stage: it needs no view shown again, and what paints there and in `AnnotationLayer` must
-  look the same. Only a note whose capture is missing (it failed, or the draft is from before
-  captures) has its view shown and captured then.
-- **A capture is written after the stroke** (`Stage.keepCapture()`), from memory until then:
-  the press only reads the state, since writing would hold up the pen.
+  look the same (a pin's badge flips at the edges in `Style.pinBadge()` and `drawPin()`). Only a
+  note whose capture is missing (it failed, or the draft is from before captures) has its view
+  shown and captured then.
+- **A capture is written after the stroke** (`Session::keepCapture()`), from memory until then:
+  the press only reads the state, since writing would hold up the pen. The picture goes to
+  `Session` as an image as soon as it is grabbed (`setPicture()`): before Qt 6.10.1 the grab's
+  result is gone once its callback returns.
+- **A view stays while a mark is being made** (`Review.marking`): changed from the keyboard in
+  the middle of a stroke, it would file the note under the new one.
+- **Prototypes' popups are moved out of the window's overlay** (`popups.cpp`) into a layer in
+  their `Stage` slot, so they are drawn on, captured and hidden with it. There Qt no longer
+  closes them on a press outside or on Esc, nor keeps input from what a modal one is over: a
+  `Behind` item under each does. It takes hover only for a modal one, since whatever takes
+  hover, accepted or not, keeps it from its siblings. Qt places a popup within an area of the
+  overlay's size round its item's parent, so the layer has that size.
+- **The window has no `palette`**: prototypes' controls inherit the window's, and popups only
+  that. The review's own tooltips (`Tip`, not the attached `ToolTip`, which the prototypes
+  share) and scroll bars set their colours.
+- **A note field saves whatever differs from the store**, focused or not: with its context menu
+  open the field has no focus, and a paste from it must be kept.
 - **Restoring a state must leave the prototype able to go on** (`uistate.cpp`): only what differs
   is written, with `QMetaProperty::write()`, which keeps a QML binding, and not at all where a
   bindable property has one (there it would not); Behaviors and Transitions are off meanwhile;

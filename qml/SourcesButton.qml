@@ -21,20 +21,14 @@ AbstractButton {
     implicitWidth: label.implicitWidth + 24
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
-    onClicked: popup.opened ? popup.close() : popup.open()
-
-    Connections {
-        target: button.review
-        function onDataToggled() {
-            if (button.visible)
-                button.clicked()
-        }
-    }
+    onClicked: review.toggleData()
+    onVisibleChanged: if (!visible) review.dataOpen = false
 
     Accessible.name: label.text
-    ToolTip.visible: hovered && !popup.opened
-    ToolTip.text: qsTr("The data this scenario feeds the app (D)")
-    ToolTip.delay: 500
+    Tip {
+        visible: button.hovered && !popup.opened
+        text: qsTr("The data this scenario feeds the app (D)")
+    }
 
     background: Rectangle {
         radius: height / 2
@@ -57,6 +51,13 @@ AbstractButton {
     Popup {
         id: popup
 
+        visible: button.review.dataOpen && button.visible
+        // The chip itself closes it too, so a press on it is not one outside. Not on Esc here:
+        // a popup that closes on Esc turns the window's shortcuts off, Esc's (Review.stepBack())
+        // and D among them.
+        closePolicy: Popup.CloseOnPressOutsideParent
+        onAboutToHide: button.review.dataOpen = false
+
         y: button.height + 6
         width: 480
         // Within the window, scrolling when the sources and their errors do not fit.
@@ -71,6 +72,8 @@ AbstractButton {
             id: scroll
             clip: true
             contentWidth: availableWidth
+            // The scroll bars'.
+            palette { mid: Style.line; dark: Style.faint }
 
             Column {
                 width: scroll.availableWidth

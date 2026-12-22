@@ -17,9 +17,10 @@ AbstractButton {
 
     Accessible.name: tip
 
-    ToolTip.visible: hovered && tip.length > 0
-    ToolTip.text: tip
-    ToolTip.delay: 500
+    Tip {
+        visible: button.hovered && button.tip.length > 0
+        text: button.tip
+    }
 
     background: Rectangle {
         radius: Style.smallRadius

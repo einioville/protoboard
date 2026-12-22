@@ -1,10 +1,12 @@
 #pragma once
 
+#include "popups.hh"
 #include "scenariodata.hh"
 #include "uistate.hh"
 
 #include <QDir>
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QLockFile>
 #include <QObject>
@@ -66,9 +68,11 @@ public:
     // captures/<name>.json, and a picture of it without any note, in captures/<name>.png.
     // Reads the state of `prototype` at once, for a note on the view `view` (an image name).
     // Returns the capture's name, or "" when there is nowhere to keep it; one that did not
-    // load (null) has an empty state. The state is written by keepCapture(), apart, since a stroke waits for this; the
-    // picture is the stage's to save, at picturePath().
+    // load (null) has an empty state. Its picture comes a frame later, with setPicture().
+    // Both are only held until keepCapture(), since writing them would hold up the stroke
+    // that began the note, and are written once they are there and it was called.
     Q_INVOKABLE QString capture(QObject *prototype, const QString &view);
+    Q_INVOKABLE void setPicture(const QString &capture, const QImage &picture);
     Q_INVOKABLE void keepCapture();
     Q_INVOKABLE QString picturePath(const QString &capture) const;
     Q_INVOKABLE QUrl pictureUrl(const QString &capture) const;
@@ -98,9 +102,15 @@ public:
     // Where a check's render of one view goes: check/<name>.png.
     Q_INVOKABLE QString checkPath(const QString &name) const;
     // Writes check.json from `views` (each {prototype, scenario, image, error}), prints a
-    // line per view, and exits the app: 0 when round.json was good and every view is
-    // without error, 1 otherwise.
+    // line per view, and exits the app: 0 when round.json was good, down to its keys, and
+    // every view is without error, 1 otherwise.
     Q_INVOKABLE void finishCheck(const QVariantList &views);
+
+    // Shows the popups of `prototype` in `layer` from now on, instead of in the window's
+    // `overlay` (Popups::host()).
+    Q_INVOKABLE void hostPopups(QQuickItem *prototype, QQuickItem *layer, QQuickItem *overlay) { m_popups.host(prototype, layer, overlay); }
+    // Closes the popup of `layer` that Esc would close in the app; false when there is none.
+    Q_INVOKABLE bool escapePopup(QQuickItem *layer) const { return m_popups.escape(layer); }
 
     // Whether `value` can go into property `name` of `object` (a prototype's root):
     // {error, value}, `error` saying why not (no such property, read-only, or the value
@@ -141,13 +151,23 @@ private:
     QDir m_dir;
     QVariantMap m_round;
     QString m_error;
+    // What a check finds wrong in a round.json that opens all the same: a misspelled key.
+    QStringList m_mistakes;
     QVariantMap m_draft;
     QString m_draftNotice;
     std::unique_ptr<QLockFile> m_lock;
     bool m_refused = false;  // another process has the round: write nothing
     bool m_checking = false;
     UiState m_state;
-    QPair<QString, QJsonObject> m_captured;  // the capture not yet written, by name
+    // What of a capture is not written yet, by its name.
+    struct Capture {
+        QJsonObject state;
+        QImage picture;
+        bool kept = false;
+    };
+    void writeCaptures();
+    QHash<QString, Capture> m_captured;
+    Popups m_popups;
 
     QList<QPointer<SourceAdapter>> m_adapters;  // in name order
     QHash<QString, QPointer<SourceAdapter>> m_byName;

@@ -28,15 +28,19 @@ void drawStrokes(QPainter *painter, const QJsonArray &strokes) {
     }
 }
 
-// As NoteBadge.qml: the number, in a drop whose lower left corner is the spot.
-void drawPin(QPainter *painter, const QJsonObject &note) {
+// As NoteBadge.qml: the number, in a drop with a corner at the spot, the lower left one unless
+// the canvas ends there (Style.pinBadge()).
+void drawPin(QPainter *painter, const QJsonObject &note, double width) {
     constexpr double size = 24;
     const QColor color(note.value(QStringLiteral("color")).toString());
-    const QRectF box(note.value(QStringLiteral("x")).toDouble(), note.value(QStringLiteral("y")).toDouble() - size, size, size);
+    const double x = note.value(QStringLiteral("x")).toDouble(), y = note.value(QStringLiteral("y")).toDouble();
+    const bool tipRight = x + size > width && x >= size;
+    const bool tipTop = y < size;
+    const QRectF box(tipRight ? x - size : x, tipTop ? y : y - size, size, size);
     QPainterPath drop;
     drop.addEllipse(box);
     QPainterPath corner;
-    corner.addRoundedRect(QRectF(box.left(), box.center().y(), size / 2, size / 2), 2, 2);
+    corner.addRoundedRect(QRectF(tipRight ? box.center().x() : box.left(), tipTop ? box.top() : box.center().y(), size / 2, size / 2), 2, 2);
     drop = drop.united(corner);
     painter->setPen(QPen(QColor(0, 0, 0, 140), 1));
     painter->setBrush(color);
@@ -66,7 +70,7 @@ QString writeNoteImage(const QString &picture, const QString &path, const QJsonO
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     if (note.value(QStringLiteral("kind")).toString() == QLatin1String("pin")) {
-        drawPin(&painter, note);
+        drawPin(&painter, note, canvas.width());
     } else {
         drawStrokes(&painter, note.value(QStringLiteral("strokes")).toArray());
     }

@@ -1,4 +1,5 @@
 import QtQuick
+import "Style.js" as Style
 
 // What the reviewer has said so far: per prototype whether it is kept and its overall
 // note, and per view (a prototype in a scenario) its numbered notes, each a pin or a
@@ -72,22 +73,26 @@ QtObject {
         scheduleSave()
     }
     function setProtoNote(id, text) {
-        const proto = ensureProto(id)
-        const counted = proto.note.length > 0
-        proto.note = text
+        if (proto(id).note === text)
+            return
+        const said = ensureProto(id)
+        const counted = said.note.length > 0
+        said.note = text
         // It counts as a note once it has text: only then do the counts change.
         if (counted !== (text.length > 0))
             protoRev++
         scheduleSave()
     }
     function setRoundNote(text) {
+        if (roundNote === text)
+            return
         roundNote = text
         scheduleSave()
     }
 
     function setText(viewKey, n, text) {
         const note = find(viewKey, n)
-        if (!note)
+        if (!note || note.text === text)
             return
         // The drawing has said what it says: the next stroke starts another.
         if (note.text.length === 0 && text.length > 0 && isShown(viewKey, n))
@@ -166,32 +171,50 @@ QtObject {
         changed()
     }
 
-    // Takes back the last stroke of the drawing on show, or the note with its only one.
-    function undo() {
+    // Takes back the last stroke of the drawing on show, or the note with its only one; not a
+    // note with text, which would go with it for good. `typing`: in the note's field.
+    function undo(typing) {
         if (!shown)
             return
         if (shown.kind === "drawing" && shown.strokes.length > 1) {
             shown.strokes.pop()
+            if (typing)
+                focusRequest = { key: shownKey, n: shownN }
             changed()
-        } else {
+        } else if (shown.text.length === 0) {
             removeNote(shownKey, shownN)
         }
     }
 
-    // Removes the strokes of the drawing on show, or the pin, within `radius` of (x, y).
-    function eraseAt(x, y, radius) {
+    // How far (x, y) is from the line from (ax, ay) to (bx, by).
+    function distance(x, y, ax, ay, bx, by) {
+        const dx = bx - ax, dy = by - ay
+        const length = dx * dx + dy * dy
+        const t = length > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0
+        return Math.hypot(x - ax - t * dx, y - ay - t * dy)
+    }
+
+    // Removes the strokes of the drawing on show, or the pin, within `radius` of (x, y), on a
+    // canvas `width` wide.
+    function eraseAt(x, y, radius, width) {
         if (!shown)
             return
-        const near = (px, py) => (px - x) * (px - x) + (py - y) * (py - y) <= radius * radius
-        const hit = points => {
-            for (let i = 0; i + 1 < points.length; i += 2) {
-                if (near(points[i], points[i + 1]))
+        const hit = stroke => {
+            const p = stroke.points
+            const reach = radius + stroke.width / 2
+            for (let i = 0; i + 1 < p.length; i += 2) {
+                const j = Math.min(i + 2, p.length - 2)
+                if (distance(x, y, p[i], p[i + 1], p[j], p[j + 1]) <= reach)
                     return true
             }
             return false
         }
-        const kept = shown.kind === "pin" ? (near(shown.x, shown.y) ? [] : [shown])
-                                          : shown.strokes.filter(s => !hit(s.points))
+        const pinHit = pin => {
+            const badge = Style.pinBadge(pin.x, pin.y, width)
+            const half = Style.pinSize / 2
+            return distance(x, y, pin.x, pin.y, badge.x + half, badge.y + half) <= half
+        }
+        const kept = shown.kind === "pin" ? (pinHit(shown) ? [] : [shown]) : shown.strokes.filter(s => !hit(s))
         if (kept.length === 0) {
             removeNote(shownKey, shownN)
         } else if (shown.kind === "drawing" && kept.length < shown.strokes.length) {

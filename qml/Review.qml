@@ -43,6 +43,11 @@ QtObject {
     readonly property string pictured: taking || (store.shown ? store.shown.capture || "" : "")
     property bool busy: false
     property string busyText: ""
+    // The pen is down: the stroke is the view's and the note's it began on, so neither
+    // changes until it is up.
+    property bool marking: false
+    // Whether the list of what the scenario feeds the app is open (SourcesButton).
+    property bool dataOpen: false
     property bool finished: false
     // The window was closed: the review ends as soon as what it is busy with is done.
     property bool closing: false
@@ -144,7 +149,6 @@ QtObject {
         const i = Math.max(0, protoIndex(compareId))
         compareId = prototypes[(i + by + prototypes.length) % prototypes.length].id
     }
-    signal dataToggled()
     function toggleKeep() {
         if (protoId !== "")
             store.setSelected(protoId, !store.proto(protoId).selected)
@@ -166,13 +170,13 @@ QtObject {
     // The note is made, or given up.
     function captured() {
         taking = ""
-        stage.keepCapture()
+        session.keepCapture()
     }
 
     // Opens a note of the view on the stage: its marks, over the prototype as it was when
     // they were made. The prototype itself is put back into that state behind its picture.
     function showNote(n) {
-        if (busy || store.isShown(viewKey, n))
+        if (busy || marking || store.isShown(viewKey, n))
             return
         store.show(viewKey, n)
         session.restoreCapture(stage.element, pictured)
@@ -200,8 +204,23 @@ QtObject {
 
     // Shows another view.
     function show(nextProto, nextScenario) {
-        if (!busy && (nextProto !== protoId || nextScenario !== scenarioId))
+        if (!busy && !marking && (nextProto !== protoId || nextScenario !== scenarioId))
             select(nextProto, nextScenario)
+    }
+    // `typing`: from the note's own field, which keeps the keyboard.
+    function undo(typing) {
+        if (!busy && !marking)
+            store.undo(!!typing)
+    }
+    function toggleData() { dataOpen = !dataOpen && session.sources(scenarioId).length > 0 }
+    // One step back: out of the open data list, else out of the note and the tool.
+    function stepBack() {
+        if (dataOpen) {
+            dataOpen = false
+            return
+        }
+        hideNote()
+        mode = "use"
     }
 
     // The least time a view of prototype `id` takes to settle, in ms: its own `settle`,

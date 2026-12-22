@@ -141,7 +141,8 @@ sources in the project's `CLAUDE.md` so the agent knows them.
 [example/](example/) is a complete host with rounds to try: `round` feeds a tile through
 its properties; `graph-round` and `peak-round` show two elements reading one singleton,
 `PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`;
-`scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit):
+`scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit);
+`popup-round` a row with a menu, a list and a dialog to open and draw on:
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit>   # builds the example when top-level
@@ -152,8 +153,8 @@ build/example/protoboard_example --protoboard example/graph-round
 
 **Checking a round** without a window: `--protoboard-check` renders every prototype in every
 scenario into `<round>/check/`, each once it has stopped changing, and exits non-zero if
-round.json is malformed, one failed to load, or a scenario's data, setup or properties were
-bad. Run it offscreen
+round.json is malformed or has a misspelled key, one failed to load, or a scenario's data,
+setup or properties were bad. Run it offscreen
 on the GPU renderer, or shader effects drop out:
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check`.
 
