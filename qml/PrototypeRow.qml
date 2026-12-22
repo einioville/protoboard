@@ -24,9 +24,12 @@ AbstractButton {
     onClicked: review.show(proto.id, review.scenarioId)
 
     Accessible.name: (proto.label || proto.id) + (noteCount > 0 ? ", " + noteText.text : "")
-    ToolTip.visible: hovered
-    ToolTip.text: (proto.summary ? proto.summary + "\n" : "") + qsTr("PgUp / PgDn step through the prototypes")
-    ToolTip.delay: 600
+    Tip {
+        // The button in it has its own.
+        visible: row.hovered && !keep.hovered
+        text: (row.proto.summary ? row.proto.summary + "\n" : "") + qsTr("PgUp / PgDn step through the prototypes")
+        delay: 600
+    }
 
     background: Rectangle {
         radius: Style.smallRadius
@@ -66,6 +69,7 @@ AbstractButton {
             font.pixelSize: Style.smallFont
         }
         KeepToggle {
+            id: keep
             Layout.rightMargin: 6
             compact: true
             review: row.review

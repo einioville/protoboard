@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import "Style.js" as Style
 
 // One prototype in the current scenario, at its real size or scaled down to fit, with the
@@ -36,39 +37,41 @@ Item {
     // The root of the prototype on show, null when it did not load.
     readonly property Item element: currentSlot ? currentSlot.item : null
 
-    // The capture last taken: {name, result, kept}, `result` its picture once it is grabbed.
-    // It is shown from memory and written once `kept`, after the stroke that began with it,
-    // which the writing would hold up.
-    property var taken: null
+    // The capture last taken, and its picture in memory once it is grabbed: what is shown
+    // until another note is, by when the picture is on disk. `takenResult` keeps it there.
+    property string taken: ""
     property url takenUrl
+    property var takenResult: null
 
     // Captures the prototype as it is now, for a note on it: its state at once, its picture
     // with the next frame. Returns the capture's name, "" when there is none.
     function capture(view) {
-        const shot = { name: review.session.capture(element, view), result: null, kept: false }
-        if (shot.name === "")
+        const name = review.session.capture(element, view)
+        if (name === "")
             return ""
-        taken = shot
+        taken = name
         takenUrl = ""
         content.grabToImage(result => {
-            shot.result = result
-            if (taken === shot)
+            // The image itself, not `result` to save later: before Qt 6.10.1 that is
+            // deleted once this returns, with the stroke still going.
+            review.session.setPicture(name, result.image)
+            if (taken === name) {
+                takenResult = result
                 takenUrl = result.url
-            if (shot.kept)
-                savePicture(shot)
+            }
         })
-        return shot.name
+        return name
     }
-    function keepCapture() {
-        if (!taken || taken.kept)
-            return
-        taken.kept = true
-        review.session.keepCapture()
-        if (taken.result)
-            savePicture(taken)
+    Connections {
+        target: stage.review
+        function onPicturedChanged() {
+            if (stage.review.pictured !== stage.taken) {
+                stage.taken = ""
+                stage.takenUrl = ""
+                stage.takenResult = null
+            }
+        }
     }
-    // One that cannot be saved is taken again on submit (Review.conclude()).
-    function savePicture(shot) { shot.result.saveToFile(review.session.picturePath(shot.name)) }
 
     // Saves the component, without the notes, at full size as the PNG at `path`, then calls
     // `done` with whether it was saved.
@@ -201,11 +204,12 @@ Item {
 
                     required property var modelData
                     readonly property bool current: modelData.id === stage.protoId
-                    readonly property Item item: loader.item
+                    readonly property Item item: loader.item as Item
                     property bool built: current
                     property string error: ""
                     // Which of the scenario's `properties` the prototype has no property for.
                     property string propertyError: ""
+                    property bool notAnItem: false
                     // A type of the host's modules, made once, when the slot is first built:
                     // the Loader's sourceComponent then never changes under what it loaded.
                     readonly property string typeName: slot.modelData.type || ""
@@ -219,7 +223,7 @@ Item {
                     // Sets the scenario's `properties` on the prototype's root, and puts back
                     // those an earlier scenario set and this one does not.
                     function applyProperties() {
-                        const item = loader.item
+                        const item = slot.item
                         if (!item)
                             return
                         const properties = stage.review.scenario.properties || {}
@@ -270,28 +274,48 @@ Item {
                         function onScenarioChanged() { slot.applyProperties() }
                     }
 
-                    Loader {
-                        id: loader
-                        anchors.fill: parent
-                        active: slot.built
-                        source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
-                        sourceComponent: slot.typeComponent
-                        onStatusChanged: {
-                            if (status !== Loader.Error)
-                                return
-                            slot.error = slot.typeName
-                                ? (slot.typeComponent.errorString().trim()
-                                   || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
-                                : stage.loadError(source)
-                        }
-                        onLoaded: {
-                            slot.takesScenario = "scenario" in item
-                            slot.applyProperties()
+                    // Has the prototype alone in it, and no size of its own (Popups::host()).
+                    Item {
+                        id: holder
+
+                        Loader {
+                            id: loader
+                            width: slot.width
+                            height: slot.height
+                            active: slot.built && !slot.notAnItem
+                            source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
+                            sourceComponent: slot.typeComponent
+                            onStatusChanged: {
+                                if (status !== Loader.Error)
+                                    return
+                                slot.error = slot.typeName
+                                    ? (slot.typeComponent.errorString().trim()
+                                       || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
+                                    : stage.loadError(source)
+                            }
+                            onLoaded: {
+                                // A Window, a Popup or a QtObject loads too, with nothing on the
+                                // canvas to show for it.
+                                if (!(item instanceof Item)) {
+                                    slot.error = qsTr("its root is not an Item, so there is nothing to show; put it inside one")
+                                    Qt.callLater(() => slot.notAnItem = true)
+                                    return
+                                }
+                                stage.review.session.hostPopups(item, holder, popups, popups.Overlay.overlay)
+                                slot.takesScenario = "scenario" in item
+                                slot.applyProperties()
+                            }
                         }
                     }
 
+                    // The prototype's open popups, which Popups gives its place.
+                    Item {
+                        id: popups
+                        readonly property bool live: !stage.annotatable || stage.review.mode === "use"
+                    }
+
                     Binding {
-                        target: loader.item
+                        target: slot.item
                         property: "scenario"
                         value: stage.review.scenario.data || ({})
                         when: slot.takesScenario && loader.status === Loader.Ready
@@ -326,7 +350,7 @@ Item {
                 anchors.fill: parent
                 mipmap: true
                 source: name === "" ? ""
-                    : stage.taken && stage.taken.name === name ? stage.takenUrl
+                    : stage.taken === name ? stage.takenUrl
                     : stage.review.session.hasCapture(name) ? stage.review.session.pictureUrl(name) : ""
             }
         }

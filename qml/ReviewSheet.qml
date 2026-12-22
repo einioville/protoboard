@@ -11,6 +11,8 @@ Rectangle {
     required property Review review
 
     color: Style.panel
+    // The scroll bars'.
+    palette { mid: Style.line; dark: Style.faint }
 
     Rectangle { anchors.left: parent.left; height: parent.height; width: 1; color: Style.line }
 

@@ -1,21 +1,22 @@
 #include "uistate.hh"
 
+#include "convert.hh"
+
 #include <QColor>
 #include <QDateTime>
 #include <QHash>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QMetaSequence>
 #include <QMetaProperty>
 #include <QPointF>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuaternion>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRectF>
 #include <QRegularExpression>
-#include <QSequentialIterable>
 #include <QSet>
 #include <QSizeF>
 #include <QUrl>
@@ -29,12 +30,6 @@
 namespace protoboard {
 
 namespace {
-
-#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
-using ListView = QMetaSequence::Iterable;
-#else
-using ListView = QSequentialIterable;
-#endif
 
 constexpr auto kFormat = "protoboard-state/1";
 constexpr auto kObjectKey = "$object";  // a reference to an object of the tree, by its path
@@ -311,23 +306,19 @@ std::optional<QVariant> decode(const QJsonValue &json, QMetaType type, const Tre
     }
     if (json.isArray()) {
         // list<int> and its like, an entry at a time.
-        QVariant values(type, nullptr);
-        if (!values.canView<ListView>()) {
+        const QMetaType entryType = entryTypeOf(type);
+        if (!entryType.isValid()) {
             return {};
         }
-        auto entries = values.view<ListView>();
+        QVariantList values;
         for (const QJsonValue &entry : list) {
-            const auto value = decode(entry, entries.metaContainer().valueMetaType(), tree);
+            const auto value = decode(entry, entryType, tree);
             if (!value) {
                 return {};
             }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
-            entries.append(*value);
-#else
-            entries.addValue(*value, ListView::AtEnd);
-#endif
+            values << *value;
         }
-        return values;
+        return listOf(type, values);
     }
     QVariant value = json.toVariant();
     return value.convert(type) ? std::optional(value) : std::nullopt;
@@ -380,9 +371,27 @@ private:
     QHash<const QMetaObject *, QList<QMetaProperty>> m_byType;
 };
 
+// The item a popup is shown with, null for what is no popup.
+const QQuickItem *popupItemOf(const QObject *object) {
+    if (object->inherits("QQuickPopup")) {
+        for (const QObject *child : object->children()) {
+            if (child->inherits("QQuickPopupItem")) {
+                return qobject_cast<const QQuickItem *>(child);
+            }
+        }
+    }
+    return nullptr;
+}
+
 // An item's `visible` and `enabled` read false whenever its parent's do: then they say
-// nothing of the item itself, and written back would hide it for good.
+// nothing of the item itself, and written back would hide it for good. A closed popup's
+// position is where it was last open, or zero, whatever it was given; its own item's is one
+// in the review window.
 bool saysNothing(const QObject *object, const char *name) {
+    if (qstrcmp(name, "x") == 0 || qstrcmp(name, "y") == 0) {
+        const QQuickItem *popupItem = popupItemOf(object);
+        return object->inherits("QQuickPopupItem") || (popupItem && !popupItem->parentItem());
+    }
     const auto *item = qobject_cast<const QQuickItem *>(object);
     const QQuickItem *parent = item ? item->parentItem() : nullptr;
     return parent
@@ -431,6 +440,11 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
     const Tree tree = treeOf(root);
     Properties properties;
     int written = 0;
+
+    // A popup that opens again takes the keyboard, which may be in the note being typed.
+    const auto *rootItem = qobject_cast<QQuickItem *>(root);
+    const QQuickWindow *window = rootItem ? rootItem->window() : nullptr;
+    const QPointer<QQuickItem> typing = window ? window->activeFocusItem() : nullptr;
 
     // An eased property would only set out for its value.
     QList<QPair<QPointer<QObject>, bool>> easing;
@@ -495,6 +509,9 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
         if (object) {
             object->setProperty("enabled", enabled);
         }
+    }
+    if (typing && typing != window->contentItem() && !rootItem->isAncestorOf(typing) && !typing->hasActiveFocus()) {
+        typing->forceActiveFocus();
     }
     return written;
 }

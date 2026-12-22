@@ -8,6 +8,8 @@ TextArea {
     id: field
 
     signal committed()
+    // Undo, with none of the typing left to undo: it is for what came before, the drawing.
+    signal undoPassed()
     // The field of the note on show.
     property bool marked: false
 
@@ -31,6 +33,13 @@ TextArea {
         field.focus = false
     }
     Keys.onEnterPressed: event => Keys.returnPressed(event)
+
+    Keys.onPressed: event => {
+        if (event.matches(StandardKey.Undo) && !field.canUndo) {
+            event.accepted = true
+            field.undoPassed()
+        }
+    }
 
     background: Rectangle {
         radius: Style.smallRadius

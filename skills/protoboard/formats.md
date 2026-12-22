@@ -82,13 +82,20 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   between them (`current`, `A`, `near-fuse`), each used once in its list, ignoring case,
   since they make up file names. A round with a bad id, no prototypes, or a prototype
   with neither `file` nor `type` does not open: the window and the check say what is
-  wrong, where.
+  wrong, where. A key that is not in this section, or a value its key does not take
+  (`"width": "300px"`), does not keep the round from opening, but fails the check.
 - `settle`: on the round or on a prototype (which wins), the least time in milliseconds
   a view takes before it is rendered for a check, for content that arrives after a pause
   (a loading timer, a slow reply). See [check.json](#checkjson).
 - A prototype file is ordinary QML loaded from disk in the host's own engine: it imports the
   host's modules (and so its singletons and components), and QML files beside it in the round
-  folder are available to it by name, so a prototype can be split into parts.
+  folder are available to it by name, so a prototype can be split into parts. Its root is
+  an `Item`; a `Window`, a `Popup` or a `QtObject` fails the check, so put it inside one.
+- What a prototype opens with a `Popup` (a menu, a combo box's list, a dialog, a tooltip) shows
+  over it on the stage and in the images. One placed in the window (`Overlay.overlay`) is
+  where it would be with the prototype in the middle of the window. What does not fit on
+  the canvas is cut off in the images. To have one in a check's renders, give it a
+  scenario that opens it.
 
 ## Data sources
 
@@ -254,7 +261,9 @@ data answered, animations ended), or after 1.5 s for one that never stops moving
 a guess: content that comes after a quiet pause (a 600 ms loading timer) is caught still
 loading unless the prototype or round sets `settle` to at least that pause.
 
-When round.json itself cannot be opened, `views` is empty and `error` beside it says why.
+`error` beside `views` is what is wrong with round.json itself, one per line: why it could not
+be opened (`views` is then empty), or its unknown keys and wrong values, with the views
+rendered all the same. It is absent when round.json is good.
 
 ## Exit codes
 
