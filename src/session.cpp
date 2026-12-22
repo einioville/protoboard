@@ -154,7 +154,8 @@ QStringList mistakesIn(const QJsonObject &round) {
                                 {QLatin1String("brief"), Text}, {QLatin1String("canvas"), Any}, {QLatin1String("settle"), Any},
                                 {QLatin1String("scenarios"), Any}, {QLatin1String("prototypes"), Any}};
     static const Keys canvasKeys{{QLatin1String("width"), Size}, {QLatin1String("height"), Size},
-                                 {QLatin1String("background"), Text}, {QLatin1String("backdrop"), Text}};
+                                 {QLatin1String("background"), Text}, {QLatin1String("backdrop"), Text},
+                                 {QLatin1String("window"), Bool}};
     static const Keys scenarioKeys{{QLatin1String("id"), Text}, {QLatin1String("label"), Text}, {QLatin1String("description"), Text},
                                    {QLatin1String("sources"), Any}, {QLatin1String("properties"), Any},
                                    {QLatin1String("data"), Any}, {QLatin1String("setup"), Text}};

@@ -312,6 +312,7 @@ Item {
                     Item {
                         id: popups
                         readonly property bool live: !stage.annotatable || stage.review.mode === "use"
+                        readonly property bool windowed: !!stage.review.canvas.window
                     }
 
                     Binding {
