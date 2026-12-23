@@ -154,6 +154,14 @@ QtObject {
             store.setSelected(protoId, !store.proto(protoId).selected)
     }
 
+    // Where the app's window is, as the canvas of prototype `id` has it: the canvas itself when that
+    // is the whole window, else one of a common size with the canvas in its middle.
+    function appWindow(id) {
+        const size = canvasSize(id)
+        const width = canvas.window ? size.width : Math.max(size.width, 1600)
+        const height = canvas.window ? size.height : Math.max(size.height, 980)
+        return Qt.rect(-Math.round((width - size.width) / 2), -Math.round((height - size.height) / 2), width, height)
+    }
     // The size prototype `id` is made at.
     function canvasSize(id) {
         const proto = prototypes[protoIndex(id)] || {}

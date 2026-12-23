@@ -17,12 +17,8 @@ ApplicationWindow {
     // Whether the keys are the review's: letters and arrows choose in a prototype's open list.
     readonly property bool free: !typing && !review.busy && !(review.mode === "use" && session.choosing)
 
-    // A check has nothing but the prototype in it (Stage.bare): one that is the app's whole
-    // window gets a window of its size.
-    readonly property size bare: {
-        const size = review.canvasSize(review.protoId)
-        return review.canvas.window ? size : Qt.size(Math.max(size.width, 1600), Math.max(size.height, 980))
-    }
+    // A check has nothing but the prototype in it (Stage.bare), where the app's window has it.
+    readonly property rect bare: review.appWindow(review.protoId)
 
     width: session.checking ? bare.width : 1600
     height: session.checking ? bare.height : 980
@@ -49,7 +45,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         review.stage = stages.primary
-        session.hostOwnPopups(ui, popups, popups.Overlay.overlay, other.Overlay.overlay)
+        session.hostOwnPopups(popups, popups.Overlay.overlay)
         if (session.checking)
             review.check()
     }
@@ -87,115 +83,107 @@ ApplicationWindow {
         }
     }
 
-    // All of the review but its open popups. Not anchored: Popups moves it for a moment to have Qt
-    // place them.
-    Item {
-        id: ui
-        width: win.contentItem.width
-        height: win.contentItem.height
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
 
-        RowLayout {
-            anchors.fill: parent
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             spacing: 0
 
-            ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 14
+                spacing: 10
+                visible: !win.session.checking
+
+                ScenarioBar {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    review: win.review
+                }
+                IconButton {
+                    Layout.alignment: Qt.AlignTop
+                    iconName: "compare"
+                    tip: qsTr("Side by side (C)")
+                    checkable: true
+                    checked: win.review.comparing
+                    onClicked: win.review.toggleCompare()
+                }
+                IconButton {
+                    Layout.alignment: Qt.AlignTop
+                    iconName: "fit"
+                    tip: win.review.fit ? qsTr("Show at 100 %") : qsTr("Fit to the window")
+                    checkable: true
+                    checked: !win.review.fit
+                    onClicked: win.review.fit = !win.review.fit
+                }
+            }
+
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 0
+                spacing: 1
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.margins: 14
-                    spacing: 10
+                ToolPalette {
                     visible: !win.session.checking
-
-                    ScenarioBar {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        review: win.review
-                    }
-                    IconButton {
-                        Layout.alignment: Qt.AlignTop
-                        iconName: "compare"
-                        tip: qsTr("Side by side (C)")
-                        checkable: true
-                        checked: win.review.comparing
-                        onClicked: win.review.toggleCompare()
-                    }
-                    IconButton {
-                        Layout.alignment: Qt.AlignTop
-                        iconName: "fit"
-                        tip: win.review.fit ? qsTr("Show at 100 %") : qsTr("Fit to the window")
-                        checkable: true
-                        checked: !win.review.fit
-                        onClicked: win.review.fit = !win.review.fit
-                    }
+                    Layout.alignment: Qt.AlignTop
+                    Layout.leftMargin: 14
+                    Layout.topMargin: 4
+                    review: win.review
                 }
-
-                RowLayout {
+                StageArea {
+                    id: stages
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 1
-
-                    ToolPalette {
-                        visible: !win.session.checking
-                        Layout.alignment: Qt.AlignTop
-                        Layout.leftMargin: 14
-                        Layout.topMargin: 4
-                        review: win.review
-                    }
-                    StageArea {
-                        id: stages
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        review: win.review
-                    }
-                }
-
-                // What went wrong that the reviewer should know, until dismissed.
-                Rectangle {
-                    readonly property string message: win.review.problem
-                        || (win.review.store.saveError ? qsTr("The draft could not be saved (%1); closing the window may lose notes.").arg(win.review.store.saveError) : "")
-                    Layout.fillWidth: true
-                    Layout.margins: 14
-                    Layout.topMargin: 0
-                    visible: message.length > 0
-                    implicitHeight: problemText.implicitHeight + 20
-                    radius: Style.smallRadius
-                    color: Style.raised
-                    border.color: Style.danger
-
-                    Text {
-                        id: problemText
-                        anchors.left: parent.left
-                        anchors.right: dismiss.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12
-                        text: parent.message
-                        color: Style.danger
-                        font.pixelSize: Style.font
-                        wrapMode: Text.Wrap
-                    }
-                    IconButton {
-                        id: dismiss
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        implicitWidth: 30
-                        implicitHeight: 30
-                        visible: win.review.problem.length > 0
-                        iconName: "close"
-                        tip: qsTr("Dismiss")
-                        onClicked: win.review.problem = ""
-                    }
+                    review: win.review
                 }
             }
 
-            ReviewSheet {
-                visible: !win.session.checking
-                Layout.preferredWidth: 440
-                Layout.fillHeight: true
-                review: win.review
+            // What went wrong that the reviewer should know, until dismissed.
+            Rectangle {
+                readonly property string message: win.review.problem
+                    || (win.review.store.saveError ? qsTr("The draft could not be saved (%1); closing the window may lose notes.").arg(win.review.store.saveError) : "")
+                Layout.fillWidth: true
+                Layout.margins: 14
+                Layout.topMargin: 0
+                visible: message.length > 0
+                implicitHeight: problemText.implicitHeight + 20
+                radius: Style.smallRadius
+                color: Style.raised
+                border.color: Style.danger
+
+                Text {
+                    id: problemText
+                    anchors.left: parent.left
+                    anchors.right: dismiss.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 12
+                    text: parent.message
+                    color: Style.danger
+                    font.pixelSize: Style.font
+                    wrapMode: Text.Wrap
+                }
+                IconButton {
+                    id: dismiss
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    visible: win.review.problem.length > 0
+                    iconName: "close"
+                    tip: qsTr("Dismiss")
+                    onClicked: win.review.problem = ""
+                }
             }
+        }
+
+        ReviewSheet {
+            visible: !win.session.checking
+            Layout.preferredWidth: 440
+            Layout.fillHeight: true
+            review: win.review
         }
     }
 
@@ -215,12 +203,6 @@ ApplicationWindow {
             color: Style.text
             font.pixelSize: Style.font
         }
-    }
-
-    // Never shown: for the overlay it has (Popups).
-    Window {
-        visible: false
-        Item { id: other }
     }
 
     // The review's own open popups, over all.

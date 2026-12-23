@@ -95,12 +95,17 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   folder are available to it by name, so a prototype can be split into parts. Its root is
   an `Item`; a `Window`, a `Popup` or a `QtObject` fails the check, so put it inside one.
 - What a prototype opens with a `Popup` (a menu, a combo box's list, a dialog, a tooltip) shows
-  over it on the stage and in the images. For what is placed in the window, the canvas is the
-  window: `Overlay.overlay` has its size, and `item.mapToItem(Overlay.overlay, 0, 0)` is a
-  place on it. Do not map to `null` or to the window's content item for that: the stage is
-  somewhere in the review's window, and may be scaled. What does not fit on the canvas is
-  cut off in the images: give a page `"window": true`, and a part a canvas with room for
-  what it opens. To have a popup in a check's renders, give it a scenario that opens it.
+  over it on the stage and in the images, where the app has it. `Overlay.overlay` is the app's
+  window: the canvas itself with `"window": true`, and else one of 1600 × 980 (or the canvas's
+  size, where that is larger) with the canvas in its middle. So a dialog centred in it is in
+  the middle of a part too, but a toast at its bottom is off the canvas, and a position
+  meant for a page needs the page's `"window": true`. To place a popup in the window by an
+  item, map with `item.mapToItem(Overlay.overlay, 0, 0)`, never to `null` or to the window's
+  content item: in the review those are the review's own window, and such a popup is away from
+  its item, though a check has it right. An app's component shown as it is (`type`) may do that;
+  tell the user then. What does not fit on the canvas is cut off in the images: give a part a
+  canvas with room for what it opens. To have a popup in a check's renders, give it a
+  scenario that opens it.
 
 ## Data sources
 
@@ -259,8 +264,9 @@ you need (`grep '"camera"'`) rather than read it whole:
 
 One entry per prototype × scenario, scenario by scenario, each rendered at 100 % in a window
 that has nothing else in it: for a canvas that is the app's whole window, one of its size, so
-all that goes by the window (`Window.height`, a popup at its edge) is as in the app. The review
-comes close, but does not make a popup smaller that is larger than the page.
+all that goes by the window is as in the app. The review places popups the same way, but
+`Window.width` and `Window.height` are those of the review's window there, so a list that
+takes its height from them (a `ComboBox`'s does) may be taller than the page.
 
 `error` is everything wrong with that view, one per line: the prototype's load error, a backdrop
 or setup file that did not load, `properties` the prototype has none of, the scenario's data

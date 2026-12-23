@@ -22,7 +22,8 @@ Item {
     readonly property real padding: 28
     readonly property real fitScale: Math.min(1, (width - 2 * padding) / canvasWidth,
                                               (height - 2 * padding - 22) / canvasHeight)
-    // A check has the window to itself: the prototype is in its upper left corner at 100 %.
+    readonly property rect appWindow: review.appWindow(protoId)
+    // A check has the window to itself: the prototype is where the app's has it, at 100 %.
     readonly property bool bare: review.session.checking
     readonly property real shownScale: bare || !review.fit ? 1 : Math.max(0.1, fitScale)
     readonly property string viewKey: review.store.key(protoId, review.scenarioId)
@@ -155,6 +156,8 @@ Item {
 
         anchors.centerIn: stage.bare ? undefined : parent
         anchors.verticalCenterOffset: -11
+        x: -stage.appWindow.x
+        y: -stage.appWindow.y
         width: stage.canvasWidth
         height: stage.canvasHeight
         scale: stage.shownScale
@@ -320,7 +323,7 @@ Item {
                     Item {
                         id: popups
                         readonly property bool live: !stage.annotatable || stage.review.mode === "use"
-                        readonly property bool windowed: !!stage.review.canvas.window
+                        readonly property rect appWindow: stage.appWindow
                     }
 
                     Binding {

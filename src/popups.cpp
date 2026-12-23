@@ -1,6 +1,8 @@
 #include "popups.hh"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QKeyEvent>
 #include <QMatrix4x4>
 #include <QMouseEvent>
@@ -13,10 +15,8 @@
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <cmath>
-#include <initializer_list>
 #include <memory>
-#include <tuple>
+#include <optional>
 #include <utility>
 
 namespace protoboard {
@@ -29,6 +29,7 @@ namespace {
 constexpr int kCloseOutside = 0x01 | 0x04;
 constexpr int kCloseOutsideParent = 0x02 | 0x08;
 constexpr int kItemPopup = 0;
+constexpr auto kLayerTransform = "toWindow";
 
 bool isPopup(const QObject *object) { return object && object->inherits("QQuickPopup"); }
 
@@ -41,9 +42,6 @@ bool has(const QQuickItem *item, const QQuickItem *descendant) {
 }
 
 QQuickItem *parentOf(const QObject *popup) { return popup->property("parent").value<QQuickItem *>(); }
-QQuickItem *centreOf(const QObject *popup) {
-    return QQmlProperty(const_cast<QObject *>(popup), QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>();
-}
 
 // A transform for a popup's item, "Matrix4x4" having no public class.
 std::unique_ptr<QObject> newTransform(const QQuickItem *item) {
@@ -56,36 +54,40 @@ std::unique_ptr<QObject> newTransform(const QQuickItem *item) {
     return std::unique_ptr<QObject>(component.create());
 }
 
-// `rect`, where an open popup is on a canvas that is the app's whole window, as Qt would have it
-// at the edges of that window: what QQuickPopupPositioner does, but for making one that is
-// larger than the window smaller, which only it can.
-QRectF keptInside(const QObject *popup, const QQuickItem *around, const QQuickItem *canvas, QRectF rect) {
-    const bool list = around && around->inherits("QQuickComboBox");
-    const bool tip = popup->inherits("QQuickToolTip");
-    const bool submenu = popup->inherits("QQuickMenu") && popup->property("cascade").toBool() && isPopup(popup->parent())
-        && popup->parent()->inherits("QQuickMenu");
-    const auto along = [](double at, double size, double room, bool flips, double from, double to, double before, double after) {
-        constexpr double kSame = 1e-3;  // what went through the stage's scale and back
-        const double low = std::max(0.0, before), high = room - std::max(0.0, after);
-        const auto inside = [&](double start) { return std::min(start + size, high) - std::max(start, low); };
-        if (flips && (at < low - kSame || at + size > high + kSame)) {
-            if (const double flipped = from + to - at - size; inside(flipped) > inside(at) + kSame) {
-                at = flipped;
-            }
-        }
-        if ((flips || after >= 0) && at + size > high) {
-            at = high - size;
-        }
-        if ((flips || before >= 0) && at < low) {
-            at = low;
-        }
-        return at;
-    };
-    const QRectF at = around ? canvas->mapRectFromItem(around, QRectF(QPointF(), around->size())) : QRectF(QPointF(), canvas->size());
-    const auto margin = [&](const char *name) { return popup->property(name).toDouble(); };
-    rect.moveTo(along(rect.x(), rect.width(), canvas->width(), submenu || tip, at.left(), at.right(), margin("leftMargin"), margin("rightMargin")),
-                along(rect.y(), rect.height(), canvas->height(), list || tip, at.top(), at.bottom(), margin("topMargin"), margin("bottomMargin")));
-    return rect;
+QRectF windowOf(const QQuickItem *layer) { return layer->property("appWindow").toRectF(); }
+
+QMatrix4x4 matrixOf(const QPointF &shift, double scale) {
+    QMatrix4x4 matrix;
+    matrix.translate(float(shift.x()), float(shift.y()));
+    matrix.scale(float(scale), float(scale));
+    return matrix;
+}
+
+// Have Qt place anew the open popups for what is in the item: it does whenever an item they are
+// in changes its geometry. Nothing goes by the place of the first or the size of the second (a
+// binding would look again, signals blocked or not).
+void nudge(QQuickItem *item) {
+    const QSignalBlocker blocker(item);
+    const qreal x = item->x();
+    item->setX(x + 1);
+    item->setX(x);
+}
+void nudgeSize(QQuickItem *item) {
+    const qreal width = item->width();
+    item->setWidth(width + 1);
+    item->setWidth(width);
+}
+
+// `size` at `at`, one of the review's own popups at `around`, kept inside `room`: above what it is
+// for if it does not fit below, and the other way round.
+QPointF keptInside(const QRectF &around, QPointF at, const QSizeF &size, const QSizeF &room) {
+    constexpr double kMargin = 6;
+    if (const double flipped = around.top() + around.bottom() - at.y() - size.height();
+        (at.y() < kMargin && flipped + size.height() <= room.height() - kMargin) || (at.y() + size.height() > room.height() - kMargin && flipped >= kMargin)) {
+        at.setY(flipped);
+    }
+    return QPointF(std::max(kMargin, std::min(at.x(), room.width() - kMargin - size.width())),
+                   std::max(kMargin, std::min(at.y(), room.height() - kMargin - size.height())));
 }
 
 }  // namespace
@@ -94,8 +96,8 @@ QRectF keptInside(const QObject *popup, const QQuickItem *around, const QQuickIt
 // that did not go into the popup. Gone when the popup's own item leaves the layer.
 class Popups::Behind : public QQuickItem {
 public:
-    Behind(QObject *popup, QQuickItem *popupItem, QQuickItem *layer, const QQuickItem *base)
-        : QQuickItem(layer), m_popup(popup), m_item(popupItem), m_base(base), m_own(!base) {
+    Behind(Popups *popups, QObject *popup, QQuickItem *popupItem, QQuickItem *layer, bool own)
+        : QQuickItem(layer), m_popups(popups), m_popup(popup), m_item(popupItem), m_own(own) {
         setAcceptedMouseButtons(Qt::AllButtons);
         // As far as the stage is seen, which clips it.
         setPosition(QPointF(-kFar, -kFar));
@@ -121,7 +123,19 @@ public:
     }
 
     // To be called once the popup's item is in the layer.
-    void leaveWithPopup() {
+    void follow() {
+        for (const auto changed : {&QQuickItem::xChanged, &QQuickItem::yChanged}) {
+            connect(m_item, changed, this, [this] {
+                m_popups->m_due = true;
+                setPlaced(m_popups->m_there > 0);
+            });
+        }
+        for (const auto changed : {&QQuickItem::widthChanged, &QQuickItem::heightChanged}) {
+            connect(m_item, changed, this, [this] {
+                m_popups->m_due = true;
+                show();
+            });
+        }
         // Qt gives the item the focus of the scope it is in, which in the overlay is the window's.
         // Taking the keyboard may tell of the focus again.
         connect(m_item, &QQuickItem::focusChanged, this, [this, taking = false]() mutable {
@@ -143,25 +157,21 @@ public:
         });
     }
 
-    // Whether it is placed in the window, as the canvas is it, rather than at an item.
-    bool isInWindow() const { return m_base && parentOf(m_popup) == m_base; }
-    bool isCentred(const QQuickItem *overlay) const { return centreOf(m_popup) == overlay; }
-    // Where one of the review's own is to be, at its parent.
-    QVariant wanted() const { return m_own ? m_popup->property("wanted") : QVariant(); }
-    // Whether Qt, placing it at an item, would keep it within the edges of an overlay that are
-    // elsewhere for it.
-    bool isAtItem(const QQuickItem *overlay) const { return !isInWindow() && !isCentred(overlay) && !wanted().isValid(); }
+    // Whether Qt placed it with the prototype there (Popups::go()), so that its item is where the
+    // app has it in its window; else it is where the prototype is on the stage.
+    bool isPlaced() const { return m_placed || m_own; }
+    void setPlaced(bool placed) {
+        m_placed = placed;
+        show();
+    }
 
-    // Whether Qt has placed it, or it has changed its size, since rest().
-    bool isAstray() const { return !m_item || m_rest != restOf(m_item); }
-    void rest() { m_rest = restOf(m_item); }
-
-    // Shows the popup where and as large as `canvas` has what it is for. Its item's own position
-    // is where that is in the window. `edges`: the canvas is a window whose edges Qt does not
-    // know of. Returns whether that changed anything.
-    bool show(const QQuickItem *canvas, const QQuickItem *overlay, bool edges) {
-        if (!m_popup || !m_item) {
-            return false;
+    // Shows the popup where and as large as the canvas has what it is for.
+    void show() {
+        const QQuickItem *layer = parentItem();
+        const QQuickItem *canvas = layer ? layer->parentItem() : nullptr;
+        // There everything is in its place as it is.
+        if (!m_popup || !m_item || !canvas || m_popups->m_there > 0) {
+            return;
         }
         // Only for a modal one: whether it takes an event or not, no item beside it gets any
         // hover, and a tooltip would lose the button it is for.
@@ -171,48 +181,24 @@ public:
         const QPointF origin = canvas->mapToScene(QPointF());
         const double scale = canvas->mapToScene(QPointF(1, 0)).x() - origin.x();
         const QPointF position = m_item->position();
-        // On the canvas, at its size.
-        QRectF rect(QPointF(), m_item->size() * m_item->scale());
-        const QQuickItem *around = parentOf(m_popup);
-        if (isCentred(overlay)) {
-            rect.moveCenter(QPointF(qRound(canvas->width() / 2), qRound(canvas->height() / 2)));
-        } else if (const QVariant at = wanted(); at.isValid() && around) {
-            rect.moveTo(canvas->mapFromItem(around, at.toPointF()));
-            rect = keptInside(m_popup, around, canvas, rect);
-        } else if (isInWindow()) {
-            rect.moveTo(position);
-            if (m_popup->inherits("QQuickDrawer")) {
-                const double out = m_popup->property("position").toDouble();
-                const int edge = m_popup->property("edge").toInt();
-                if (edge == Qt::RightEdge) {
-                    rect.moveLeft(canvas->width() - out * rect.width());
-                } else if (edge == Qt::BottomEdge) {
-                    rect.moveTop(canvas->height() - out * rect.height());
-                }
-            } else {
-                rect = keptInside(m_popup, nullptr, canvas, rect);
-            }
-        } else if (const QQuickItem *centre = centreOf(m_popup)) {
-            // Not from where Qt has it, which is never past the window's left or top.
-            rect.moveCenter(canvas->mapFromItem(centre, QPointF(qRound(centre->width() / 2), qRound(centre->height() / 2))));
+        QPointF at = m_placed ? position + windowOf(layer).topLeft() : (position - origin) / scale;
+        if (m_own) {
+            at = ownPlace(canvas);
+        } else if (parentOf(m_popup) != m_popups->m_overlay || !m_popups->isAway(layer)) {
+            m_at = at;
         } else {
-            rect.moveTo((position - origin) / scale);
+            at = m_at.value_or(at);
         }
-        if (edges && isAtItem(overlay)) {
-            rect = keptInside(m_popup, around, canvas, rect);
-        }
-        const QPointF shift = origin + rect.topLeft() * scale - position;
         // Qt gives the dimmer the overlay's size: it is for all that is seen.
         if (m_dimmer) {
             const QRectF all = QRectF(QPointF(), window() ? QSizeF(window()->size()) : QSizeF()).united(QRectF(origin, canvas->size() * scale));
             m_dimmer->setPosition(all.topLeft());
             m_dimmer->setSize(all.size());
         }
-        QMatrix4x4 matrix;
-        matrix.translate(float(shift.x()), float(shift.y()));
-        matrix.scale(float(scale), float(scale));
-        return turn(matrix);
+        turn(matrixOf(origin + at * scale - position, scale));
     }
+    // While the prototype is there (Popups::go()).
+    void go() { set(QMatrix4x4()); }
 
 protected:
     void mousePressEvent(QMouseEvent *event) override {
@@ -226,29 +212,39 @@ protected:
             return;
         }
         const int policy = m_popup->property("closePolicy").toInt();
-        if ((policy & kCloseOutside) || ((policy & kCloseOutsideParent) && !isInWindow() && !holds(parentOf(m_popup), at))) {
+        if ((policy & kCloseOutside) || ((policy & kCloseOutsideParent) && !holds(parentOf(m_popup), at))) {
             close(m_popup);
         }
     }
     void wheelEvent(QWheelEvent *event) override { event->setAccepted(blocks(event->scenePosition())); }
 
 private:
-    static std::tuple<QPointF, QSizeF, qreal> restOf(const QQuickItem *item) {
-        return item ? std::tuple(item->position(), item->size(), item->scale()) : std::tuple(QPointF(), QSizeF(), qreal(0));
-    }
-    bool turn(const QMatrix4x4 &matrix) {
-        if (matrix == m_matrix) {
-            return false;
+    // Where one of the review's own is to be, by the window: Qt's place for it goes by the overlay.
+    QPointF ownPlace(const QQuickItem *canvas) const {
+        const QSizeF size = m_item->size();
+        if (QQmlProperty(m_popup, QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>()) {
+            return QPointF(qRound((canvas->width() - size.width()) / 2), qRound((canvas->height() - size.height()) / 2));
         }
-        if (!m_transform) {
+        const QQuickItem *around = parentOf(m_popup);
+        const QVariant wanted = m_popup->property("wanted");
+        return around && wanted.isValid() ? keptInside(canvas->mapRectFromItem(around, QRectF(QPointF(), around->size())),
+                                                       canvas->mapFromItem(around, wanted.toPointF()), size, canvas->size())
+                                          : m_item->position();
+    }
+    void turn(const QMatrix4x4 &matrix) {
+        if (!m_transform && !matrix.isIdentity()) {
             m_transform = newTransform(m_item);
-            if (!m_transform || !QQmlListReference(m_item, "transform").append(m_transform.get())) {
-                return false;
+            if (m_transform) {
+                QQmlListReference(m_item, "transform").append(m_transform.get());
             }
         }
-        m_matrix = matrix;
-        m_transform->setProperty("matrix", matrix);
-        return true;
+        set(matrix);
+    }
+    void set(const QMatrix4x4 &matrix) {
+        if (m_transform && matrix != m_matrix) {
+            m_matrix = matrix;
+            m_transform->setProperty("matrix", matrix);
+        }
     }
     // The item is only moved out of the overlay while it is open: opened again, it starts there.
     void unturn() {
@@ -278,12 +274,13 @@ private:
     bool live() const { return parentItem() && parentItem()->property("live").toBool(); }
 
     static constexpr qreal kFar = 10000;
+    Popups *const m_popups;
     QPointer<QObject> m_popup;
     QPointer<QQuickItem> m_item;
     QPointer<QQuickItem> m_dimmer;
-    const QPointer<const QQuickItem> m_base;
     const bool m_own;
-    std::tuple<QPointF, QSizeF, qreal> m_rest;
+    bool m_placed = false;
+    std::optional<QPointF> m_at;  // on the canvas, as last placed there
     std::unique_ptr<QObject> m_transform;
     QMatrix4x4 m_matrix;
     bool m_headerShown = false;
@@ -299,66 +296,22 @@ QList<Popups::Behind *> Popups::openIn(const QQuickItem *layer) {
     return open;
 }
 
-namespace {
-
-// Gives the items, which are on one canvas, the window's coordinates. Returns whether they did
-// not have them.
-bool toWindow(std::initializer_list<QQuickItem *> items) {
-    bool moved = false;
-    for (QQuickItem *item : items) {
-        if (const QQuickItem *canvas = item ? item->parentItem() : nullptr) {
-            const QPointF position = canvas->mapFromScene(QPointF());
-            const double scale = canvas->mapFromScene(QPointF(1, 0)).x() - position.x();
-            if (item->position() != position || item->scale() != scale) {
-                item->setPosition(position);
-                item->setScale(scale);
-                moved = true;
-            }
-        }
-    }
-    return moved;
-}
-
-// Have Qt place anew the open popups for what is in the item: it does whenever an item they are
-// in changes its geometry. Nothing goes by the place of the first or the size of the second (a
-// binding would, signals blocked or not).
-void nudge(QQuickItem *item) {
-    const qreal x = item->x();
-    item->setX(x + 1);
-    item->setX(x);
-}
-void nudgeSize(QQuickItem *item) {
-    const qreal width = item->width();
-    item->setWidth(width + 1);
-    item->setWidth(width);
-}
-
-}  // namespace
-
-// Has Qt place popups within `size` instead of the overlay's own while it lives. Qt finds the
-// overlay by a property of the window, and so for a moment a spare one, of a window never shown:
-// given another size itself, everything bound to it would look again.
-class Popups::Room {
+// Polished first of all in a frame, and so before Qt places the popups that have moved: the last
+// item to ask for it is the first to get it.
+class Popups::Cue : public QQuickItem {
 public:
-    Room(const QQuickItem *overlay, QQuickItem *spare, const QSizeF &size) : m_window(overlay->window()) {
-        const QVariant other = spare && spare->window() ? spare->window()->property(kOverlay) : QVariant();
-        m_overlay = m_window ? m_window->property(kOverlay) : QVariant();
-        if (m_overlay.isValid() && other.isValid()) {
-            spare->setSize(size);
-            m_window->setProperty(kOverlay, other);
-        }
+    Cue(Popups *popups, QQuickItem *parent) : QQuickItem(parent), m_popups(popups) {}
+
+protected:
+    void updatePolish() override {
+        m_popups->m_due = false;
+        m_popups->go();
+        // At the latest: a frame may not come to place().
+        QMetaObject::invokeMethod(m_popups, &Popups::comeBackForGood, Qt::QueuedConnection);
     }
-    ~Room() {
-        if (m_window && m_overlay.isValid()) {
-            m_window->setProperty(kOverlay, m_overlay);
-        }
-    }
-    Q_DISABLE_COPY_MOVE(Room)
 
 private:
-    static constexpr auto kOverlay = "_q_QQuickOverlay";
-    const QPointer<QQuickWindow> m_window;
-    QVariant m_overlay;
+    Popups *const m_popups;
 };
 
 Popups::Popups(QObject *parent) : QObject(parent) {}
@@ -370,13 +323,12 @@ void Popups::watch(QQuickItem *overlay) {
     }
     m_overlay = overlay;
     m_ofWindow = overlay->parentItem();
+    m_cue = new Cue(this, m_ofWindow);
     connect(overlay, &QQuickItem::childrenChanged, this, &Popups::meet);
     // Qt sizes it like the window whenever that changes.
     for (const auto changed : {&QQuickItem::widthChanged, &QQuickItem::heightChanged, &QQuickItem::xChanged, &QQuickItem::yChanged}) {
         connect(overlay, changed, this, &Popups::fit);
     }
-    // Before every frame, since nothing tells of a change of where an item is in the window
-    // (between a resize and the next frame, an open popup's `x` and `y` are off).
     connect(overlay->window(), &QQuickWindow::afterAnimating, this, &Popups::place);
     connect(overlay->window(), &QQuickWindow::activeFocusItemChanged, this, &Popups::look);
     overlay->window()->installEventFilter(this);
@@ -389,18 +341,8 @@ void Popups::host(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, 
         return;
     }
     watch(overlay);
-    layer->setTransformOrigin(QQuickItem::TopLeft);
-    m_hosts.removeIf([&](const Host &host) { return !host.layer || !host.holder || host.layer == layer; });
-    // In the layer's parent, not in the layer: what is placed in the window is placed for itself.
-    QQuickItem *canvas = layer->parentItem();
-    auto *base = new QQuickItem(canvas);
-    base->setTransformOrigin(QQuickItem::TopLeft);
-    const auto resize = [canvas, base] { base->setSize(canvas->size()); };
-    connect(canvas, &QQuickItem::widthChanged, base, resize);
-    connect(canvas, &QQuickItem::heightChanged, base, resize);
-    resize();
-    connect(prototype, &QObject::destroyed, base, &QObject::deleteLater);
-    m_hosts.append(Host{holder, layer, base, false, false});
+    m_hosts.removeIf([&](const Host &host) { return !host.layer || (!host.own && !host.holder) || host.layer == layer; });
+    m_hosts.append(Host{holder, layer, false, false});
     if (!m_seat) {
         seat(layer);
     }
@@ -408,19 +350,18 @@ void Popups::host(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, 
         if (isPopup(object)) {
             // One with a window of its own, as some platforms' menus have, is in no picture.
             object->setProperty("popupType", kItemPopup);
-            putInWindow(object, m_hosts.constLast());
+            putInWindow(object, layer);
         }
     }
     QMetaObject::invokeMethod(this, &Popups::adopt, Qt::QueuedConnection);
 }
 
-void Popups::hostOwn(QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay, QQuickItem *spare) {
-    if (!holder || !layer || !overlay || !overlay->window()) {
+void Popups::hostOwn(QQuickItem *layer, QQuickItem *overlay) {
+    if (!layer || !overlay || !overlay->window()) {
         return;
     }
     watch(overlay);
-    m_spare = spare;
-    m_hosts.append(Host{holder, layer, nullptr, true, false});
+    m_hosts.append(Host{nullptr, layer, true, false});
     QMetaObject::invokeMethod(this, &Popups::adopt, Qt::QueuedConnection);
 }
 
@@ -428,27 +369,33 @@ void Popups::seat(QQuickItem *layer) {
     if (!m_overlay || !layer || layer == m_seat || !layer->parentItem() || !layer->parentItem()->parentItem()) {
         return;
     }
-    if (m_seat && m_seat->parentItem()) {
-        m_seat->parentItem()->disconnect(this);
+    if (m_seat) {
+        m_seat->disconnect(this);
     }
     m_seat = layer;
-    connect(layer->parentItem(), &QQuickItem::widthChanged, this, &Popups::fit);
-    connect(layer->parentItem(), &QQuickItem::heightChanged, this, &Popups::fit);
+    // It goes by the canvas's size.
+    connect(layer, SIGNAL(appWindowChanged()), this, SLOT(fit()));
     fit();
+}
+
+// Whether the overlay is on another canvas, whose app has a window of another size: what is
+// placed in it is then not placed for this one, and stays where it was.
+bool Popups::isAway(const QQuickItem *layer) const {
+    return m_seat && m_seat != layer && windowOf(m_seat).size() != windowOf(layer).size();
 }
 
 void Popups::fit() {
     if (!m_overlay || !m_seat || !m_seat->parentItem()) {
         return;
     }
-    const QQuickItem *canvas = m_seat->parentItem();
-    m_overlay->setParentItem(canvas->parentItem());
-    m_overlay->setPosition(canvas->position());
-    m_overlay->setSize(canvas->size());
+    const QRectF window = windowOf(m_seat);
+    m_overlay->setParentItem(m_seat->parentItem()->parentItem());
+    m_overlay->setPosition(window.topLeft());
+    m_overlay->setSize(window.size());
 }
 
 void Popups::giveBack() {
-    m_room.reset();
+    comeBackForGood();
     if (m_overlay) {
         m_overlay->disconnect(this);
         if (m_ofWindow) {
@@ -458,16 +405,107 @@ void Popups::giveBack() {
     }
 }
 
-bool Popups::eventFilter(QObject *window, QEvent *event) {
-    // Before a frame Qt places anew each popup that moved: to the same place as place() did, or
-    // the two would go on correcting each other.
-    if (event->type() == QEvent::UpdateRequest && m_overlay) {
-        if (const QSizeF size = room(); size.isValid() && !m_room) {
-            m_room = std::make_unique<Room>(m_overlay, m_spare, size);
-            QMetaObject::invokeMethod(this, [this] { m_room.reset(); }, Qt::QueuedConnection);
+// The prototypes, with the overlay and all, go to where they are in the window of the app, at
+// their size, for Qt to place popups: all it goes by is then as in the app, from the edges of the
+// window to what `x` and `y` come to. By transforms, which Qt does not take for a move that
+// asks for placing. Not for a moment in which anything is drawn or gets the pointer.
+void Popups::go() {
+    if (++m_there > 1) {
+        return;
+    }
+    for (const Host &host : std::as_const(m_hosts)) {
+        if (host.own || !host.layer) {
+            continue;
+        }
+        // What the canvases of a stage are in.
+        QQuickItem *canvas = host.layer->parentItem();
+        QQuickItem *content = canvas ? canvas->parentItem() : nullptr;
+        if (!content) {
+            continue;
+        }
+        const QPointF corner = windowOf(host.layer).topLeft();
+        QPointer<QObject> &move = m_moves[content];
+        if (!move || host.layer->isVisible()) {
+            if (!move) {
+                move = newTransform(content).release();
+                if (!move) {
+                    continue;
+                }
+                move->setParent(content);
+                QQmlListReference(content, "transform").append(move);
+            }
+            move->setProperty("matrix", QMatrix4x4());
+            const QPointF origin = content->mapToScene(QPointF());
+            const double scale = content->mapToScene(QPointF(1, 0)).x() - origin.x();
+            move->setProperty("matrix", matrixOf((-corner - origin) / scale, 1 / scale));
+        }
+        setLayer(host.layer, matrixOf(corner, 1));
+        for (Behind *behind : openIn(host.layer)) {
+            behind->go();
         }
     }
-    // Two stages side by side share the one overlay: it goes with the pointer.
+}
+
+void Popups::comeBack() {
+    if (m_there == 0 || --m_there > 0) {
+        return;
+    }
+    for (const QPointer<QObject> &move : std::as_const(m_moves)) {
+        if (move) {
+            move->setProperty("matrix", QMatrix4x4());
+        }
+    }
+    toWindow();
+    for (const Host &host : std::as_const(m_hosts)) {
+        for (Behind *behind : host.layer ? openIn(host.layer) : QList<Behind *>()) {
+            behind->show();
+        }
+    }
+}
+
+void Popups::comeBackForGood() {
+    m_opening.clear();
+    if (m_there > 0) {
+        m_there = 1;
+        comeBack();
+    }
+}
+
+void Popups::setLayer(QQuickItem *layer, const QMatrix4x4 &matrix) {
+    auto *transform = layer->findChild<QObject *>(QLatin1String(kLayerTransform), Qt::FindDirectChildrenOnly);
+    if (!transform) {
+        transform = newTransform(layer).release();
+        if (!transform) {
+            return;
+        }
+        transform->setParent(layer);
+        transform->setObjectName(QLatin1String(kLayerTransform));
+        QQmlListReference(layer, "transform").append(transform);
+    }
+    transform->setProperty("matrix", matrix);
+}
+
+// Gives the layers the window's coordinates, wherever the stage has their canvas.
+void Popups::toWindow() {
+    for (const Host &host : std::as_const(m_hosts)) {
+        if (const QQuickItem *canvas = host.layer && !host.own ? host.layer->parentItem() : nullptr) {
+            const QPointF corner = canvas->mapFromScene(QPointF());
+            setLayer(host.layer, matrixOf(corner, canvas->mapFromScene(QPointF(1, 0)).x() - corner.x()));
+        }
+    }
+}
+
+bool Popups::eventFilter(QObject *window, QEvent *event) {
+    // Before a frame Qt places anew each popup that moved. Asked for here, for it to be the last.
+    if (event->type() == QEvent::UpdateRequest && m_due && m_cue) {
+        m_cue->polish();
+    }
+    // Two stages side by side share the one overlay: it goes with the pointer, and the keyboard.
+    if (event->type() == QEvent::KeyPress && m_overlay) {
+        if (const Host *host = hostOf(m_overlay->window()->activeFocusItem()); host && host->layer->isVisible()) {
+            seat(host->layer);
+        }
+    }
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove || event->type() == QEvent::TouchBegin) {
         const QPointF at = static_cast<QPointerEvent *>(event)->point(0).position();
         for (const Host &host : std::as_const(m_hosts)) {
@@ -489,7 +527,7 @@ bool Popups::eventFilter(QObject *window, QEvent *event) {
 
 const Popups::Host *Popups::hostOf(const QQuickItem *item) const {
     for (const Host &host : m_hosts) {
-        if (!host.own && host.holder && host.layer && (has(host.holder, item) || has(host.layer, item) || (item && item == host.base))) {
+        if (!host.own && host.holder && host.layer && (has(host.holder, item) || has(host.layer, item))) {
             return &host;
         }
     }
@@ -506,39 +544,73 @@ const Popups::Host *Popups::hostFor(const QObject *popup) const {
             return host;
         }
     }
+    // The review's own come from its files. Any other is of a prototype that is still loading, and
+    // is looked at again once that is here.
+    const auto from = [](const QObject *object) {
+        const QQmlContext *context = qmlContext(object);
+        return context ? context->baseUrl().adjusted(QUrl::RemoveFilename) : QUrl();
+    };
     for (const Host &host : m_hosts) {
-        if (host.own && host.holder && host.layer) {
+        if (host.own && host.layer && from(popup) == from(host.layer)) {
             return &host;
         }
     }
     return nullptr;
 }
 
-// Gives a popup whose parent is the window one that is as large as the canvas, and has the
-// layer's coordinates. As soon as its prototype is loaded: what is bound to the parent looks again.
-void Popups::putInWindow(QObject *popup, const Host &host) {
-    if (const QQuickItem *around = parentOf(popup); host.base && around && (around == m_overlay || around->isAncestorOf(host.layer))) {
-        popup->setProperty("parent", QVariant::fromValue(host.base.data()));
+// Gives a popup in something else of the review's window the overlay for it, which has the size of
+// the app's. As soon as its prototype is loaded: what is bound to the parent looks again.
+void Popups::putInWindow(QObject *popup, const QQuickItem *layer) {
+    if (const QQuickItem *around = parentOf(popup); around && around != m_overlay && around->isAncestorOf(layer)) {
+        popup->setProperty("parent", QVariant::fromValue(m_overlay.data()));
     }
 }
 
 void Popups::meet() {
     for (const QQuickItem *item : m_overlay->childItems()) {
         // Once its item and what dims the rest are in, and just before Qt places it. The popup
-        // tells this while it opens, right after its item came into the overlay.
+        // tells this while it opens, right after its item came into the overlay; and that it is
+        // visible right after it was placed.
         if (const QObject *popup = item->QObject::parent(); isPopup(popup)) {
-            connect(popup, SIGNAL(aboutToShow()), this, SLOT(adopt()), Qt::UniqueConnection);
+            connect(popup, SIGNAL(aboutToShow()), this, SLOT(opening()), Qt::UniqueConnection);
+            connect(popup, SIGNAL(visibleChanged()), this, SLOT(opened()), Qt::UniqueConnection);
         }
     }
     // For what comes in otherwise.
     QMetaObject::invokeMethod(this, &Popups::adopt, Qt::QueuedConnection);
 }
 
+void Popups::opening() {
+    adopt();
+    // Wherever the pointer is: a prototype may open one by itself.
+    if (const Host *host = hostFor(sender()); host && !host->own && host->layer->isVisible()) {
+        seat(host->layer);
+    }
+    // More than one if placing it has the prototype open another.
+    m_opening << sender();
+    go();
+    // At the latest: it may not get as far as opened().
+    QMetaObject::invokeMethod(this, &Popups::comeBackForGood, Qt::QueuedConnection);
+}
+
+void Popups::opened() {
+    if (!m_opening.removeOne(sender())) {
+        return;
+    }
+    for (const Host &host : std::as_const(m_hosts)) {
+        for (Behind *behind : host.layer ? openIn(host.layer) : QList<Behind *>()) {
+            if (behind->popup() == sender()) {
+                behind->setPlaced(true);
+            }
+        }
+    }
+    comeBack();
+}
+
 void Popups::adopt() {
     if (!m_overlay) {
         return;
     }
-    bool adopted = false;
     QQuickItem *below = nullptr;
     QList<QQuickItem *> loose;
     // In stacking order, so a menu goes before the submenu opened from it.
@@ -558,13 +630,16 @@ void Popups::adopt() {
             continue;
         }
         QQuickItem *layer = host->layer;
-        toWindow({layer, host->base});
+        const bool own = host->own;
         // An item that changes its place gives up the keyboard.
         const bool focused = item->hasActiveFocus();
-        auto *behind = new Behind(popup, item, layer, host->base);
+        auto *behind = new Behind(this, popup, item, layer, own);
         behind->setZ(item->z());
         if (dimmer) {
             behind->dimWith(dimmer);
+        }
+        if (!own) {
+            putInWindow(popup, layer);
         }
         {
             // The styles' dialogs show their title, and have their corners, only while this
@@ -573,7 +648,7 @@ void Popups::adopt() {
             const QSignalBlocker blocker(item);
             item->setParentItem(layer);
         }
-        behind->leaveWithPopup();
+        behind->follow();
         if (popup->inherits("QQuickDialog")) {
             connect(popup, SIGNAL(titleChanged()), this, SLOT(keepHeader()), Qt::UniqueConnection);
         }
@@ -581,8 +656,7 @@ void Popups::adopt() {
         if (focused) {
             item->forceActiveFocus(Qt::PopupFocusReason);
         }
-        putInWindow(popup, *host);
-        adopted = true;
+        look();
     }
     // One that is made modal while it is open gets what dims the rest only then.
     if (auto *dimmer = m_overlay->property("_q_dimmerItem").value<QQuickItem *>(); dimmer && loose.contains(dimmer)) {
@@ -590,15 +664,9 @@ void Popups::adopt() {
             for (Behind *behind : host.layer ? openIn(host.layer) : QList<Behind *>()) {
                 if (dimmer && !behind->isDimmed() && behind->popup()->property("dim").toBool()) {
                     behind->dimWith(std::exchange(dimmer, nullptr));
-                    adopted = true;
                 }
             }
         }
-    }
-    if (adopted) {
-        // Once Qt has placed it too.
-        QMetaObject::invokeMethod(this, &Popups::place, Qt::QueuedConnection);
-        look();
     }
 }
 
@@ -622,34 +690,10 @@ void Popups::keepHeader() {
     }
 }
 
-// The size Qt is to place within what is open now; invalid when that is the overlay's.
-// Qt keeps a popup at an item within the overlay's edges, which are the canvas's: those are
-// elsewhere in the window, and the popup may hang over them.
-QSizeF Popups::room() const {
-    const QSizeF window = m_overlay->window()->size();
-    QSizeF size;
-    for (const Host &host : m_hosts) {
-        if (!host.layer || !host.layer->isVisible() || isExact(host)) {
-            continue;
-        }
-        for (const Behind *behind : openIn(host.layer)) {
-            if (behind->isAtItem(m_overlay)) {
-                // From anywhere in the window, and as large as a canvas.
-                size = size.expandedTo(host.own ? window : window * 2 + m_overlay->size());
-            }
-        }
-    }
-    return size;
-}
-
-// Whether the canvas is the window and has its place and scale, as in a check: Qt then knows
-// all it needs, and nothing here has to do it over.
-bool Popups::isExact(const Host &host) {
-    return host.layer->property("windowed").toBool() && host.layer->position().isNull() && host.layer->scale() == 1;
-}
-
+// Before every frame is drawn, since nothing tells of a change of where an item is in the window.
 void Popups::place() {
-    m_room.reset();
+    const bool there = m_there > 0;
+    comeBackForGood();
     if (!m_overlay) {
         return;
     }
@@ -661,70 +705,36 @@ void Popups::place() {
             }
         }
     }
-    const QSizeF size = room();
-    const bool resized = std::exchange(m_roomy, size.isValid()) && !m_roomy;
+    toWindow();
     bool switched = false;
     for (Host &host : m_hosts) {
         // Qt does not follow with a popup while it is hidden.
         const bool wasShown = std::exchange(host.shown, host.layer && host.layer->isVisible());
         switched = switched || wasShown != host.shown;
-        if (!host.shown || !host.holder || !host.layer->parentItem()) {
-            continue;
-        }
-        const QList<Behind *> open = openIn(host.layer);
-        if (open.isEmpty()) {
-            continue;
-        }
-        const bool all = toWindow({host.layer, host.base}) || !wasShown || resized;
-        const bool edges = host.layer->property("windowed").toBool() && !isExact(host);
-        const auto show = [&] {
-            bool changed = false;
+        const QList<Behind *> open = host.shown ? openIn(host.layer) : QList<Behind *>();
+        // Those Qt has moved meanwhile, as when the stage changes.
+        const bool astray = std::any_of(open.begin(), open.end(), [&](const Behind *behind) { return !behind->isPlaced(); });
+        if (!host.own && !open.isEmpty() && (astray || !wasShown)) {
+            go();
+            nudge(host.holder);
+            nudge(m_overlay);
+            nudgeSize(host.layer);  // those opened from another
             for (Behind *behind : open) {
-                changed = behind->show(host.layer->parentItem(), m_overlay, edges) || changed;
+                behind->setPlaced(true);
             }
-            return changed;
-        };
-        bool again = all;
-        for (const Behind *behind : open) {
-            again = again || behind->isAstray();
-        }
-        // What else it may show anew, as one made modal does.
-        if (!again && !show()) {
-            continue;
-        }
-        settle(host, open, all, size);
-        // One opened from another follows it.
-        for (int pass = 0; show() && pass < 4; ++pass) {
-            settle(host, open, false, size);
+            comeBack();
         }
         for (Behind *behind : open) {
-            behind->rest();
+            behind->show();
         }
     }
     if (switched) {
         look();
     }
-}
-
-// Has Qt place those of the open popups that it has moved since they were last at rest, or `all`,
-// and those opened from another.
-void Popups::settle(const Host &host, const QList<Behind *> &open, bool all, const QSizeF &size) {
-    bool inWindow = false, inHolder = false, inOther = false;
-    for (const Behind *behind : open) {
-        const bool other = has(host.layer, parentOf(behind->popup()));
-        inOther = inOther || other;
-        inWindow = inWindow || (behind->isInWindow() && (all || behind->isAstray()));
-        inHolder = inHolder || (!behind->isInWindow() && !other && (all || behind->isAstray()));
-    }
-    const auto room = size.isValid() ? std::make_unique<Room>(m_overlay, m_spare, size) : nullptr;
-    if (inWindow) {
-        nudge(host.base);
-    }
-    if (inHolder) {
-        nudge(host.holder);
-    }
-    if (inOther) {
-        nudgeSize(host.layer);
+    // The input method was told of a field there.
+    if (QQuickItem *focused = there ? m_overlay->window()->activeFocusItem() : nullptr; focused && QGuiApplication::focusObject() == focused && hostOf(focused)) {
+        QGuiApplication::inputMethod()->setInputItemTransform(focused->itemTransform(nullptr, nullptr));
+        QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
     }
 }
 
