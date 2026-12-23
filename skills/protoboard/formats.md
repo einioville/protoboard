@@ -95,13 +95,18 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   folder are available to it by name, so a prototype can be split into parts. Its root is
   an `Item`; a `Window`, a `Popup` or a `QtObject` fails the check, so put it inside one.
 - What a prototype opens with a `Popup` (a menu, a combo box's list, a dialog, a tooltip) shows
-  over it on the stage and in the images. One placed in the window (`Overlay.overlay`), as a
-  centred dialog is, is where it would be with the prototype in the middle of the window;
-  one placed there by an item's position (`mapToItem()`) is at that item. A popup sized by
-  `Overlay.overlay` gets the review window's size, not the app's. What does not fit on the
-  canvas is cut off in the images: give a page `"window": true`, and a part a canvas with
-  room for what it opens. To have a popup in a check's renders, give it a scenario that
-  opens it.
+  over it on the stage and in the images, where the app has it. `Overlay.overlay` is the app's
+  window: the canvas itself with `"window": true`, and else one of 1600 × 980 (or the canvas's
+  size, where that is larger) with the canvas in its middle. So a dialog centred in it is in
+  the middle of a part too, but a toast at its bottom is off the canvas, and a position
+  meant for a page needs the page's `"window": true`. A `Drawer` is at the canvas's edges
+  either way. To place a popup in the window by an
+  item, map with `item.mapToItem(Overlay.overlay, 0, 0)`, never to `null` or to the window's
+  content item: in the review those are the review's own window, and such a popup is away from
+  its item, though a check has it right. An app's component shown as it is (`type`) may do that;
+  tell the user then. What does not fit on the canvas is cut off in the images: give a part a
+  canvas with room for what it opens. To have a popup in a check's renders, give it a
+  scenario that opens it.
 
 ## Data sources
 
@@ -249,8 +254,7 @@ you need (`grep '"camera"'`) rather than read it whole:
   type, `[i]` for a delegate at that index, `#2` for the second of a name.
 - Every writable property is there, as numbers, strings, `[x, y, z]` for vectors, a colour as
   `#aarrggbb`, a reference to another object as `{"$object": "<path>"}`. State kept elsewhere
-  is not: in a singleton, a C++ item's own members, a JavaScript variable. `$place`, on a
-  popup placed in the window, is for protoboard to put it back.
+  is not: in a singleton, a C++ item's own members, a JavaScript variable.
 
 ## check.json
 
@@ -259,14 +263,20 @@ you need (`grep '"camera"'`) rather than read it whole:
   "views": [ { "prototype": "A", "scenario": "parked", "image": "/abs/path/check/A--parked.png", "error": "" } ] }
 ```
 
-One entry per prototype × scenario, scenario by scenario; `error` is everything wrong with
-that view, one per line: the prototype's load error, a backdrop or setup file that did not
-load, `properties` the prototype has none of, the scenario's data errors, and a render that
-could not be saved (its `image` is then empty). It is empty when the view is good. Each view
-is rendered once it has settled: a frame drawn and none for a quarter second after (pulled
-data answered, animations ended), or after 1.5 s for one that never stops moving. That is
-a guess: content that comes after a quiet pause (a 600 ms loading timer) is caught still
-loading unless the prototype or round sets `settle` to at least that pause.
+One entry per prototype × scenario, scenario by scenario, each rendered at 100 % in a window
+that has nothing else in it: for a canvas that is the app's whole window, one of its size, so
+all that goes by the window is as in the app. The review places popups the same way, but
+`Window.width` and `Window.height` are those of the review's window there, so a list that
+takes its height from them (a `ComboBox`'s does) may be taller than the page.
+
+`error` is everything wrong with that view, one per line: the prototype's load error, a backdrop
+or setup file that did not load, `properties` the prototype has none of, the scenario's data
+errors, and a render that could not be saved (its `image` is then empty). It is empty when
+the view is good. Each view is rendered once it has settled: a frame drawn and none for a
+quarter second after (pulled data answered, animations ended), or after 1.5 s for one that
+never stops moving. That is a guess: content that comes after a quiet pause (a 600 ms loading
+timer) is caught still loading unless the prototype or round sets `settle` to at least that
+pause.
 
 `error` beside `views` is what is wrong with round.json itself, one per line: why it could not
 be opened (`views` is then empty), or its unknown keys and wrong values, with the views

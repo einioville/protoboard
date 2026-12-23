@@ -22,7 +22,10 @@ Item {
     readonly property real padding: 28
     readonly property real fitScale: Math.min(1, (width - 2 * padding) / canvasWidth,
                                               (height - 2 * padding - 22) / canvasHeight)
-    readonly property real shownScale: review.fit ? Math.max(0.1, fitScale) : 1
+    readonly property rect appWindow: review.appWindow(protoId)
+    // A check has the window to itself: the prototype is where the app's has it, at 100 %.
+    readonly property bool bare: review.session.checking
+    readonly property real shownScale: bare || !review.fit ? 1 : Math.max(0.1, fitScale)
     readonly property string viewKey: review.store.key(protoId, review.scenarioId)
 
     // Why the backdrop and the scenario's setup file did not load, "" when they did.
@@ -151,8 +154,10 @@ Item {
     Item {
         id: frame
 
-        anchors.centerIn: parent
+        anchors.centerIn: stage.bare ? undefined : parent
         anchors.verticalCenterOffset: -11
+        x: -stage.appWindow.x
+        y: -stage.appWindow.y
         width: stage.canvasWidth
         height: stage.canvasHeight
         scale: stage.shownScale
@@ -205,6 +210,7 @@ Item {
                     required property var modelData
                     readonly property bool current: modelData.id === stage.protoId
                     readonly property Item item: loader.item as Item
+                    readonly property alias popups: popups
                     property bool built: current
                     property string error: ""
                     // Which of the scenario's `properties` the prototype has no property for.
@@ -226,6 +232,8 @@ Item {
                         const item = slot.item
                         if (!item)
                             return
+                        // For a popup that one of them opens.
+                        stage.review.session.seatOverlay(popups)
                         const properties = stage.review.scenario.properties || {}
                         const names = Object.keys(properties)
                         for (const [name, binding] of overrides) {
@@ -257,9 +265,14 @@ Item {
                             }
                         }
                         propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
+                        if (stage !== stage.review.stage && stage.review.stage && stage.review.stage.currentSlot)
+                            stage.review.session.seatOverlay(stage.review.stage.currentSlot.popups)
                     }
 
-                    anchors.fill: parent
+                    // Its own size also while another is on show, for a scenario to be applied at.
+                    readonly property size canvas: stage.review.canvasSize(modelData.id)
+                    width: canvas.width
+                    height: canvas.height
                     visible: current
                     onCurrentChanged: {
                         if (current) {
@@ -274,14 +287,15 @@ Item {
                         function onScenarioChanged() { slot.applyProperties() }
                     }
 
-                    // Has the prototype alone in it, and no size of its own (Popups::host()).
+                    // Has the prototype alone in it, for Popups.
                     Item {
                         id: holder
+                        width: slot.width
+                        height: slot.height
 
                         Loader {
                             id: loader
-                            width: slot.width
-                            height: slot.height
+                            anchors.fill: parent
                             active: slot.built && !slot.notAnItem
                             source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
                             sourceComponent: slot.typeComponent
@@ -312,7 +326,7 @@ Item {
                     Item {
                         id: popups
                         readonly property bool live: !stage.annotatable || stage.review.mode === "use"
-                        readonly property bool windowed: !!stage.review.canvas.window
+                        readonly property rect appWindow: stage.review.appWindow(slot.modelData.id)
                     }
 
                     Binding {

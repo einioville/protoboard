@@ -73,29 +73,51 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   result is gone once its callback returns.
 - **A view stays while a mark is being made** (`Review.marking`): changed from the keyboard in
   the middle of a stroke, it would file the note under the new one.
-- **Prototypes' popups are moved out of the window's overlay** (`popups.cpp`) into a layer in
-  their `Stage` slot, so they are drawn on, captured and hidden with it. There Qt no longer
-  closes them on a press outside, nor keeps input from what a modal one is over: a `Behind`
-  item under each does. It takes hover only for a modal one, since whatever takes hover,
-  accepted or not, keeps it from its siblings.
-- **A popup must not notice that it is out of the overlay.** Qt computes its `x` and `y` as if
-  its item's parent had the window's coordinates, so the layer always has them; a popup is
-  scaled, or moved over to the prototype, only by its item's `transform`. The styles' dialogs
-  show their title only while that item is a child of `Overlay.overlay`, so its signals are
-  blocked while it moves, or their bindings would look again.
-- **A popup whose parent is the window may be placed there by the window or by an item**
-  (`mapToItem()`), and only its position when it opens tells which (`Popups::placeOf()`).
-  What was decided stays with the popup (`PopupPlace`) and in its state, since once it is
-  dragged the position says nothing.
-- **At the edges of a canvas that is the whole window** (`canvas.window`) `keptInside()` does what
-  `QQuickPopupPositioner` does at a window's. To check a change of it, open the same popups in
-  a plain `ApplicationWindow` of the canvas's size and compare where they are.
+- **The window's overlay sits with the canvas** (`Popups::fit()`), where the app's window is
+  (`Review.appWindow()`: the canvas itself for a page, else a window of a common size with the
+  canvas in its middle), so what a prototype takes from it (its size, a place mapped to it) is
+  as in the app, whatever the stage does. Two stages share it: it goes to the one with the
+  pointer, the keyboard or an opening popup, or whose scenario is being applied
+  (`Popups::seat()`). A popup that is placed in the window stays where it was while the overlay
+  is with a canvas whose window has another size. A size in a round may be no number: a NaN
+  set on an item is a change each time, so nothing that listens to one may set it.
+- **Popups do not stay in the overlay** (`popups.cpp`), or they would close on a press in the
+  sheet and a modal one would lock the review: each goes into a layer of its `Stage` slot as it
+  opens (`aboutToShow`, before Qt places it), and the review's own into one over all. There Qt no
+  longer closes them on a press outside, nor keeps input from what a modal one is over: a
+  `Behind` item under each does. It takes hover only for a modal one, since whatever takes
+  hover, accepted or not, keeps it from its siblings.
+- **Qt places every popup, with the app's numbers.** While it does, as a popup opens
+  (`aboutToShow` to `visibleChanged`) and in the polish before a frame (`Popups::Cue`, polished
+  first), the prototypes are, by a transform, where the app has them in its window, at 100 %
+  (`Popups::go()`), and back before anything is drawn or gets the pointer (`comeBack()`). A
+  popup Qt moved at any other time is placed again in `Popups::place()`. In between, the layer
+  has the review window's coordinates, since Qt computes a popup's `x` and `y` as if its item's
+  parent had them, and `Behind::show()` puts the popup's item where the stage has it. One the
+  prototype moves then (a drag) is within the overlay's size, but at the stage's place, until
+  the next frame: with `margins` on a small page its `x` and `y` may read wrong that long.
+- **A drawer goes to the canvas's edges** (`Behind::drawerPlace()`), also of a part, where Qt's
+  place for it, at the app window's, is not seen; its parent has the canvas's size.
+- **Each prototype has its own canvas size at all times** (`Stage`'s slots), shown or not: a
+  scenario is applied before the view changes, and what it opens is placed by it.
+- **Prototype code runs while Qt places popups**: handlers of `x` and sizes, a list making its
+  rows, each with popups of its own. So nothing of Qt's may be swapped or resized for it. A
+  spare overlay for that moment had popups join one and leave the other, and crashed; another
+  size of the overlay has every binding on it look again, and a dialog that was dragged jump
+  back.
+- **A popup must not notice that it is out of the overlay.** The styles' dialogs show their
+  title only while the item is a child of `Overlay.overlay`, so its signals are blocked while
+  it moves, or their bindings would look again.
+- **To check a change of where popups are**, open the same ones in a plain `ApplicationWindow` of
+  the canvas's size and compare: a check has them all as there, since it has the window to itself
+  (`Stage.bare`), and so has the review but for what goes by `Window.height`.
 - **Esc goes to a prototype with an open popup first** (`Popups::escape()`), item by item from
   the one with the keyboard, since a combo box closes its own list. In an open menu or list
   the letter keys are the prototype's too (`Session.choosing`).
 - **The window has no `palette`**: prototypes' controls inherit the window's, and popups only
   that. The review's own tooltips (`Tip`, not the attached `ToolTip`, which the prototypes
-  share) and scroll bars set their colours.
+  share) and scroll bars set their colours. Its popups at an item say where they are to be
+  (`wanted`): Qt's own place for them goes by the overlay, which is with the canvas.
 - **A note field saves whatever differs from the store**, focused or not: with its context menu
   open the field has no focus, and a paste from it must be kept.
 - **Restoring a state must leave the prototype able to go on** (`uistate.cpp`): only what differs

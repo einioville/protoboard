@@ -15,12 +15,15 @@ ApplicationWindow {
     // Into a field, unless it is in a prototype no longer on show, which leaves it the keyboard.
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.visible && ("cursorPosition" in activeFocusItem)
     // Whether the keys are the review's: letters and arrows choose in a prototype's open list.
-    readonly property bool free: !typing && !(review.mode === "use" && session.choosing)
+    readonly property bool free: !typing && !review.busy && !(review.mode === "use" && session.choosing)
 
-    width: 1600
-    height: 980
-    minimumWidth: 1100
-    minimumHeight: 700
+    // A check has nothing but the prototype in it (Stage.bare), where the app's window has it.
+    readonly property rect bare: review.appWindow(review.protoId)
+
+    width: session.checking ? bare.width : 1600
+    height: session.checking ? bare.height : 980
+    minimumWidth: session.checking ? 0 : 1100
+    minimumHeight: session.checking ? 0 : 700
     visible: true
     color: Style.window
     title: qsTr("protoboard · %1 · round %2").arg(review.round.title || "").arg(review.round.round || 1)
@@ -42,6 +45,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         review.stage = stages.primary
+        session.hostOwnPopups(popups, popups.Overlay.overlay)
         if (session.checking)
             review.check()
     }
@@ -66,6 +70,7 @@ ApplicationWindow {
     Shortcut { sequence: "D"; enabled: win.free; onActivated: win.review.toggleData() }
     Shortcut {
         sequence: "Esc"
+        enabled: !win.review.busy
         onActivated: {
             // Not forceActiveFocus() on the content item: up to Qt 6.8 that is a focus scope,
             // and gives the keyboard right back to the field.
@@ -91,6 +96,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.margins: 14
                 spacing: 10
+                visible: !win.session.checking
 
                 ScenarioBar {
                     Layout.fillWidth: true
@@ -121,6 +127,7 @@ ApplicationWindow {
                 spacing: 1
 
                 ToolPalette {
+                    visible: !win.session.checking
                     Layout.alignment: Qt.AlignTop
                     Layout.leftMargin: 14
                     Layout.topMargin: 4
@@ -173,6 +180,7 @@ ApplicationWindow {
         }
 
         ReviewSheet {
+            visible: !win.session.checking
             Layout.preferredWidth: 440
             Layout.fillHeight: true
             review: win.review
@@ -194,6 +202,16 @@ ApplicationWindow {
             text: win.review.busyText
             color: Style.text
             font.pixelSize: Style.font
+        }
+    }
+
+    // The review's own open popups, over all.
+    Item {
+        anchors.fill: parent
+        z: 1
+        Item {
+            id: popups
+            readonly property bool live: true
         }
     }
 

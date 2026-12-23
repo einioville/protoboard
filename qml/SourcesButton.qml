@@ -58,10 +58,11 @@ AbstractButton {
         closePolicy: Popup.CloseOnPressOutsideParent
         onAboutToHide: button.review.dataOpen = false
 
-        y: button.height + 6
+        // For Popups, as in Tip.
+        readonly property point wanted: Qt.point(0, button.height + 6)
         width: 480
         // Within the window, scrolling when the sources and their errors do not fit.
-        height: Math.min(implicitHeight, Overlay.overlay ? Overlay.overlay.height - 140 : implicitHeight)
+        height: Math.min(implicitHeight, button.Window.height - 140)
         padding: 16
         background: Rectangle {
             radius: Style.radius
