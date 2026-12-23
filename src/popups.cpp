@@ -12,6 +12,7 @@
 #include <QQmlListReference>
 #include <QQmlProperty>
 #include <QQuickWindow>
+#include <QScopedValueRollback>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -160,6 +161,7 @@ public:
     // Whether Qt placed it with the prototype there (Popups::go()), so that its item is where the
     // app has it in its window; else it is where the prototype is on the stage.
     bool isPlaced() const { return m_placed || m_own; }
+    void placeAgain() { m_placed = false; }
     void setPlaced(bool placed) {
         m_placed = placed;
         show();
@@ -169,8 +171,11 @@ public:
     void show() {
         const QQuickItem *layer = parentItem();
         const QQuickItem *canvas = layer ? layer->parentItem() : nullptr;
-        // There everything is in its place as it is.
-        if (!m_popup || !m_item || !canvas || m_popups->m_there > 0) {
+        if (!m_popup || !m_item || !canvas) {
+            return;
+        }
+        if (m_popups->m_there > 0) {
+            go();
             return;
         }
         // Only for a modal one: whether it takes an event or not, no item beside it gets any
@@ -184,7 +189,9 @@ public:
         QPointF at = m_placed ? position + windowOf(layer).topLeft() : (position - origin) / scale;
         if (m_own) {
             at = ownPlace(canvas);
-        } else if (parentOf(m_popup) != m_popups->m_overlay || !m_popups->isAway(layer)) {
+        } else if (m_popup->inherits("QQuickDrawer")) {
+            at = drawerPlace(canvas, at);
+        } else if (!m_popups->isAway(layer) || (parentOf(m_popup) != m_popups->m_overlay && centredIn() != m_popups->m_overlay)) {
             m_at = at;
         } else {
             at = m_at.value_or(at);
@@ -197,8 +204,17 @@ public:
         }
         turn(matrixOf(origin + at * scale - position, scale));
     }
-    // While the prototype is there (Popups::go()).
-    void go() { set(QMatrix4x4()); }
+    // While the prototype is there (Popups::go()): all is in its place as it is, but for a drawer.
+    void go() {
+        const QQuickItem *layer = parentItem();
+        if (!m_own && layer && m_popup && m_item && m_popup->inherits("QQuickDrawer")) {
+            const QPointF corner = windowOf(layer).topLeft();
+            const QPointF position = m_item->position();
+            turn(matrixOf(drawerPlace(layer->parentItem(), position + corner) - corner - position, 1));
+        } else {
+            set(QMatrix4x4());
+        }
+    }
 
 protected:
     void mousePressEvent(QMouseEvent *event) override {
@@ -219,10 +235,26 @@ protected:
     void wheelEvent(QWheelEvent *event) override { event->setAccepted(blocks(event->scenePosition())); }
 
 private:
+    QQuickItem *centredIn() const {
+        return QQmlProperty(m_popup, QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>();
+    }
+    // `at`, but at the canvas's edge, also for a canvas in the middle of the app's window: a drawer
+    // out there would not be seen.
+    QPointF drawerPlace(const QQuickItem *canvas, QPointF at) const {
+        const double shown = m_popup->property("position").toDouble();
+        switch (m_popup->property("edge").toInt()) {
+        case Qt::LeftEdge: at.setX((shown - 1) * m_item->width()); break;
+        case Qt::RightEdge: at.setX(canvas->width() - shown * m_item->width()); break;
+        case Qt::TopEdge: at.setY((shown - 1) * m_item->height()); break;
+        case Qt::BottomEdge: at.setY(canvas->height() - shown * m_item->height()); break;
+        default: break;
+        }
+        return at;
+    }
     // Where one of the review's own is to be, by the window: Qt's place for it goes by the overlay.
     QPointF ownPlace(const QQuickItem *canvas) const {
         const QSizeF size = m_item->size();
-        if (QQmlProperty(m_popup, QStringLiteral("anchors.centerIn")).read().value<QQuickItem *>()) {
+        if (centredIn()) {
             return QPointF(qRound((canvas->width() - size.width()) / 2), qRound((canvas->height() - size.height()) / 2));
         }
         const QQuickItem *around = parentOf(m_popup);
@@ -350,7 +382,7 @@ void Popups::host(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, 
         if (isPopup(object)) {
             // One with a window of its own, as some platforms' menus have, is in no picture.
             object->setProperty("popupType", kItemPopup);
-            putInWindow(object, layer);
+            putInWindow(object, m_hosts.constLast());
         }
     }
     QMetaObject::invokeMethod(this, &Popups::adopt, Qt::QueuedConnection);
@@ -369,6 +401,7 @@ void Popups::seat(QQuickItem *layer) {
     if (!m_overlay || !layer || layer == m_seat || !layer->parentItem() || !layer->parentItem()->parentItem()) {
         return;
     }
+    const bool away = isAway(layer);
     if (m_seat) {
         m_seat->disconnect(this);
     }
@@ -376,6 +409,13 @@ void Popups::seat(QQuickItem *layer) {
     // It goes by the canvas's size.
     connect(layer, SIGNAL(appWindowChanged()), this, SLOT(fit()));
     fit();
+    // Those there may have been placed for the other window meanwhile.
+    if (away) {
+        for (Behind *behind : openIn(layer)) {
+            behind->placeAgain();
+        }
+        m_overlay->window()->update();
+    }
 }
 
 // Whether the overlay is on another canvas, whose app has a window of another size: what is
@@ -385,9 +425,11 @@ bool Popups::isAway(const QQuickItem *layer) const {
 }
 
 void Popups::fit() {
-    if (!m_overlay || !m_seat || !m_seat->parentItem()) {
+    // Told of its own changes too.
+    if (m_fitting || !m_overlay || !m_seat || !m_seat->parentItem()) {
         return;
     }
+    const QScopedValueRollback fitting(m_fitting, true);
     const QRectF window = windowOf(m_seat);
     m_overlay->setParentItem(m_seat->parentItem()->parentItem());
     m_overlay->setPosition(window.topLeft());
@@ -559,10 +601,16 @@ const Popups::Host *Popups::hostFor(const QObject *popup) const {
 }
 
 // Gives a popup in something else of the review's window the overlay for it, which has the size of
-// the app's. As soon as its prototype is loaded: what is bound to the parent looks again.
-void Popups::putInWindow(QObject *popup, const QQuickItem *layer) {
-    if (const QQuickItem *around = parentOf(popup); around && around != m_overlay && around->isAncestorOf(layer)) {
-        popup->setProperty("parent", QVariant::fromValue(m_overlay.data()));
+// the app's; a drawer what has the canvas's, whose edges it goes to. As soon as its prototype is
+// loaded: what is bound to the parent looks again.
+void Popups::putInWindow(QObject *popup, const Host &host) {
+    const QQuickItem *around = parentOf(popup);
+    if (!around || (around != m_overlay && !around->isAncestorOf(host.layer))) {
+        return;
+    }
+    QQuickItem *in = popup->inherits("QQuickDrawer") ? host.holder.data() : m_overlay.data();
+    if (around != in) {
+        popup->setProperty("parent", QVariant::fromValue(in));
     }
 }
 
@@ -639,7 +687,7 @@ void Popups::adopt() {
             behind->dimWith(dimmer);
         }
         if (!own) {
-            putInWindow(popup, layer);
+            putInWindow(popup, *host);
         }
         {
             // The styles' dialogs show their title, and have their corners, only while this

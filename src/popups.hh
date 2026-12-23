@@ -74,7 +74,7 @@ private:
     void meet();
     const Host *hostOf(const QQuickItem *item) const;
     const Host *hostFor(const QObject *popup) const;
-    void putInWindow(QObject *popup, const QQuickItem *layer);
+    void putInWindow(QObject *popup, const Host &host);
     static QList<Behind *> openIn(const QQuickItem *layer);
     void place();
     void look();
@@ -94,6 +94,7 @@ private:
     QPointer<Cue> m_cue;
     QHash<QQuickItem *, QPointer<QObject>> m_moves;  // for go(): the transform of what a stage's canvases are in
     QList<QObject *> m_opening;  // by address only
+    bool m_fitting = false;
     int m_there = 0;     // go() without comeBack() yet
     bool m_due = false;  // Qt will place some popup again before the next frame
     bool m_choosing = false;

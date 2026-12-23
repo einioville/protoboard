@@ -79,7 +79,8 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   as in the app, whatever the stage does. Two stages share it: it goes to the one with the
   pointer, the keyboard or an opening popup, or whose scenario is being applied
   (`Popups::seat()`). A popup that is placed in the window stays where it was while the overlay
-  is with a canvas whose window has another size.
+  is with a canvas whose window has another size. A size in a round may be no number: a NaN
+  set on an item is a change each time, so nothing that listens to one may set it.
 - **Popups do not stay in the overlay** (`popups.cpp`), or they would close on a press in the
   sheet and a modal one would lock the review: each goes into a layer of its `Stage` slot as it
   opens (`aboutToShow`, before Qt places it), and the review's own into one over all. There Qt no
@@ -92,7 +93,13 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   (`Popups::go()`), and back before anything is drawn or gets the pointer (`comeBack()`). A
   popup Qt moved at any other time is placed again in `Popups::place()`. In between, the layer
   has the review window's coordinates, since Qt computes a popup's `x` and `y` as if its item's
-  parent had them, and `Behind::show()` puts the popup's item where the stage has it.
+  parent had them, and `Behind::show()` puts the popup's item where the stage has it. One the
+  prototype moves then (a drag) is within the overlay's size, but at the stage's place, until
+  the next frame: with `margins` on a small page its `x` and `y` may read wrong that long.
+- **A drawer goes to the canvas's edges** (`Behind::drawerPlace()`), also of a part, where Qt's
+  place for it, at the app window's, is not seen; its parent has the canvas's size.
+- **Each prototype has its own canvas size at all times** (`Stage`'s slots), shown or not: a
+  scenario is applied before the view changes, and what it opens is placed by it.
 - **Prototype code runs while Qt places popups**: handlers of `x` and sizes, a list making its
   rows, each with popups of its own. So nothing of Qt's may be swapped or resized for it. A
   spare overlay for that moment had popups join one and leave the other, and crashed; another

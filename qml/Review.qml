@@ -158,9 +158,11 @@ QtObject {
     // is the whole window, else one of a common size with the canvas in its middle.
     function appWindow(id) {
         const size = canvasSize(id)
-        const width = canvas.window ? size.width : Math.max(size.width, 1600)
-        const height = canvas.window ? size.height : Math.max(size.height, 980)
-        return Qt.rect(-Math.round((width - size.width) / 2), -Math.round((height - size.height) / 2), width, height)
+        // A round's size may be none ("300px"), which a check tells.
+        const own = Qt.size(size.width > 0 ? size.width : 400, size.height > 0 ? size.height : 300)
+        const width = canvas.window ? own.width : Math.max(own.width, 1600)
+        const height = canvas.window ? own.height : Math.max(own.height, 980)
+        return Qt.rect(-Math.round((width - own.width) / 2), -Math.round((height - own.height) / 2), width, height)
     }
     // The size prototype `id` is made at.
     function canvasSize(id) {

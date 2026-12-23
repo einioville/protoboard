@@ -269,7 +269,10 @@ Item {
                             stage.review.session.seatOverlay(stage.review.stage.currentSlot.popups)
                     }
 
-                    anchors.fill: parent
+                    // Its own size also while another is on show, for a scenario to be applied at.
+                    readonly property size canvas: stage.review.canvasSize(modelData.id)
+                    width: canvas.width
+                    height: canvas.height
                     visible: current
                     onCurrentChanged: {
                         if (current) {
@@ -323,7 +326,7 @@ Item {
                     Item {
                         id: popups
                         readonly property bool live: !stage.annotatable || stage.review.mode === "use"
-                        readonly property rect appWindow: stage.appWindow
+                        readonly property rect appWindow: stage.review.appWindow(slot.modelData.id)
                     }
 
                     Binding {

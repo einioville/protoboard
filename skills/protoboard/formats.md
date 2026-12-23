@@ -99,7 +99,8 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   window: the canvas itself with `"window": true`, and else one of 1600 × 980 (or the canvas's
   size, where that is larger) with the canvas in its middle. So a dialog centred in it is in
   the middle of a part too, but a toast at its bottom is off the canvas, and a position
-  meant for a page needs the page's `"window": true`. To place a popup in the window by an
+  meant for a page needs the page's `"window": true`. A `Drawer` is at the canvas's edges
+  either way. To place a popup in the window by an
   item, map with `item.mapToItem(Overlay.overlay, 0, 0)`, never to `null` or to the window's
   content item: in the review those are the review's own window, and such a popup is away from
   its item, though a check has it right. An app's component shown as it is (`type`) may do that;
