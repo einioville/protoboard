@@ -114,6 +114,11 @@ public:
     Q_INVOKABLE void hostPopups(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay) {
         m_popups.host(prototype, holder, layer, overlay);
     }
+    // The same for the review's own, and the overlay to the canvas of `layer`.
+    Q_INVOKABLE void hostOwnPopups(QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay, QQuickItem *spare) {
+        m_popups.hostOwn(holder, layer, overlay, spare);
+    }
+    Q_INVOKABLE void seatOverlay(QQuickItem *layer) { m_popups.seat(layer); }
     // Esc for the prototype with the keyboard, if it has a popup open; whether it took it.
     Q_INVOKABLE bool escapePopup() { return m_popups.escape(); }
 

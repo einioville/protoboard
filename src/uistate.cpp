@@ -1,7 +1,6 @@
 #include "uistate.hh"
 
 #include "convert.hh"
-#include "popups.hh"
 
 #include <QColor>
 #include <QDateTime>
@@ -35,7 +34,6 @@ namespace {
 constexpr auto kFormat = "protoboard-state/1";
 constexpr auto kObjectKey = "$object";  // a reference to an object of the tree, by its path
 constexpr auto kTypeKey = "$type";      // in a `var`: a value type JSON has no form for
-constexpr auto kPlaceKey = "$place";    // of a popup placed in the window: see placed()
 
 // How often, and at most how many times, what follows from a state is looked at again.
 constexpr int kPassMs = 30;
@@ -385,33 +383,6 @@ const QQuickItem *popupItemOf(const QObject *object) {
     return nullptr;
 }
 
-// The place of an open popup that is in the window rather than at an item, as [at an item after
-// all, side along x, along y (PopupPlace), the window's width, height]: undefined for any other.
-QJsonValue placeOf(const QObject *object, const QQuickWindow *window) {
-    const QQuickItem *item = popupItemOf(object);
-    const auto place = item && item->parentItem() && window ? PopupPlace::of(object) : std::nullopt;
-    return place ? QJsonValue(QJsonArray{place->atItem, place->sideX, place->sideY, window->width(), window->height()}) : QJsonValue::Undefined;
-}
-
-// The saved properties of an object, for a popup with a place as they are in a window of this
-// size: one centred in the window it was made in is centred in this one.
-QJsonObject placed(QObject *object, QJsonObject saved, const QQuickWindow *window) {
-    const QJsonArray place = saved.value(QLatin1String(kPlaceKey)).toArray();
-    if (place.size() != 5 || !window || !popupItemOf(object)) {
-        return saved;
-    }
-    const PopupPlace kept{place.at(0).toBool(), place.at(1).toInt(), place.at(2).toInt()};
-    kept.keepWith(object);
-    const auto move = [&](const char *name, int side, double by) {
-        if (const QJsonValue at = saved.value(QLatin1String(name)); at.isDouble() && !kept.atItem) {
-            saved.insert(QLatin1String(name), at.toDouble() + (side == 0 ? by / 2 : side < 0 ? 0 : by));
-        }
-    };
-    move("x", kept.sideX, window->width() - place.at(3).toDouble());
-    move("y", kept.sideY, window->height() - place.at(4).toDouble());
-    return saved;
-}
-
 // An item's `visible` and `enabled` read false whenever its parent's do: then they say
 // nothing of the item itself, and written back would hide it for good. A closed popup's
 // position is where it was last open, or zero, whatever it was given; its own item's is one
@@ -522,7 +493,7 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
         if (!object) {
             continue;
         }
-        const QJsonObject saved = placed(object, objects.value(path).toObject(), window);
+        const QJsonObject saved = objects.value(path).toObject();
         const bool clock = isClock(object);
         for (const QMetaProperty &property : properties.of(object)) {
             if (!object) {
@@ -554,8 +525,6 @@ UiState::UiState(QObject *parent) : QObject(parent) {
 
 QJsonObject UiState::capture(QObject *root) {
     const Tree tree = treeOf(root);
-    const auto *item = qobject_cast<const QQuickItem *>(root);
-    const QQuickWindow *window = item ? item->window() : nullptr;
     Properties properties;
     QJsonObject objects;
     for (const auto &[path, object] : tree.objects) {
@@ -567,9 +536,6 @@ QJsonObject UiState::capture(QObject *root) {
             if (const QJsonValue value = encode(property.read(object), tree); !value.isUndefined()) {
                 values.insert(QLatin1String(property.name()), value);
             }
-        }
-        if (const QJsonValue place = placeOf(object, window); !place.isUndefined()) {
-            values.insert(QLatin1String(kPlaceKey), place);
         }
         objects.insert(path, values);
     }
