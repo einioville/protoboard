@@ -16,6 +16,8 @@ src/session.{hh,cpp}     one round folder: reads round.json and the draft, write
                          too, and answers their requests; collects a check's warnings by view
 src/sourceadapter.{hh,cpp}  the host's side of a data source (SourceAdapter), and PropertySource
 src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data library, generators, errors
+src/convert.{hh,cpp}     a round's plain value as the type a property takes
+src/popups.{hh,cpp}      prototypes' popups moved from the window's overlay onto the stage
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
 src/web.{hh,cpp}         the host API for web pages, and src/webproject.{hh,cpp} a web project: web.json, its
                          sources, its files served; both only in Protoboard::Web (PROTOBOARD_WEB)
@@ -50,7 +52,7 @@ then run it with `PROTOBOARD_QML_DIR=$PWD/qml` so QML edits need no rebuild:
 window, the check mode renders every view: add `--protoboard-check` and
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi`, then look at `example/round/check/`;
 `example/graph-round` and `example/peak-round` exercise the data sources, `example/scene-round`
-the notes on a 3D scene that turns itself back.
+the notes on a 3D scene that turns itself back, `example/popup-round` popups.
 `build/web/protoboard-web --protoboard example/web/round` is the same for pages, when the kit has
 Qt WebEngine (`PROTOBOARD_WEB`, on by itself then); build without it too, since most hosts are.
 A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURCES`.
@@ -81,10 +83,67 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
   on show takes that one's capture, since it is its picture the reviewer sees.
 - **A note's image is painted from its capture on submit** (`noteimage.cpp`), never grabbed from
   the stage: it needs no view shown again, and what paints there and in `AnnotationLayer` must
-  look the same. Only a note whose capture is missing (it failed, or the draft is from before
-  captures) has its view shown and captured then.
-- **A capture is written after the stroke** (`Stage.keepCapture()`), from memory until then:
-  the press only reads the state, since writing would hold up the pen.
+  look the same (a pin's badge flips at the edges in `Style.pinBadge()` and `drawPin()`). Only a
+  note whose capture is missing (it failed, or the draft is from before captures) has its view
+  shown and captured then.
+- **A capture is written after the stroke** (`Session::keepCapture()`), from memory until then:
+  the press only reads the state, since writing would hold up the pen. The picture goes to
+  `Session` as an image as soon as it is grabbed (`setPicture()`): before Qt 6.10.1 the grab's
+  result is gone once its callback returns.
+- **A view stays while a mark is being made** (`Review.marking`): changed from the keyboard in
+  the middle of a stroke, it would file the note under the new one.
+- **The window's overlay sits with the canvas** (`Popups::fit()`), where the app's window is
+  (`Review.appWindow()`: the canvas itself for a page, else a window of a common size with the
+  canvas in its middle), so what a prototype takes from it (its size, a place mapped to it) is
+  as in the app, whatever the stage does. Two stages share it: it goes to the one with the
+  pointer, the keyboard or an opening popup, or whose scenario is being applied
+  (`Popups::seat()`). A popup that is placed in the window stays where it was while the overlay
+  is with a canvas whose window has another size. A size in a round may be no number: a NaN
+  set on an item is a change each time, so nothing that listens to one may set it.
+- **Popups do not stay in the overlay** (`popups.cpp`), or they would close on a press in the
+  sheet and a modal one would lock the review: each goes into a layer of its `Stage` slot as it
+  opens (`aboutToShow`, before Qt places it), and the review's own into one over all. There Qt no
+  longer closes them on a press outside, nor keeps input from what a modal one is over: a
+  `Behind` item under each does. It takes hover only for a modal one, since whatever takes
+  hover, accepted or not, keeps it from its siblings.
+- **Qt places every popup, with the app's numbers.** While it does, as a popup opens
+  (`aboutToShow` to `visibleChanged`) and in the polish before a frame (`Popups::Cue`, polished
+  first), the prototypes are, by a transform, where the app has them in its window, at 100 %
+  (`Popups::go()`), and back before anything is drawn or gets the pointer (`comeBack()`). A
+  popup Qt moved at any other time is placed again in `Popups::place()`. In between, the layer
+  has the review window's coordinates, since Qt computes a popup's `x` and `y` as if its item's
+  parent had them, and `Behind::show()` puts the popup's item where the stage has it. One the
+  prototype moves then (a drag) is within the overlay's size, but at the stage's place, until
+  the next frame: with `margins` on a small page its `x` and `y` may read wrong that long.
+- **A drawer goes to the canvas's edges** (`Behind::drawerPlace()`), also of a part, where Qt's
+  place for it, at the app window's, is not seen; its parent has the canvas's size.
+- **Each prototype has its own canvas size at all times** (`Stage`'s slots), shown or not: a
+  scenario is applied before the view changes, and what it opens is placed by it.
+- **Prototype code runs while Qt places popups**: handlers of `x` and sizes, a list making its
+  rows, each with popups of its own. So nothing of Qt's may be swapped or resized for it. A
+  spare overlay for that moment had popups join one and leave the other, and crashed; another
+  size of the overlay has every binding on it look again, and a dialog that was dragged jump
+  back.
+- **A popup must not notice that it is out of the overlay.** The styles' dialogs show their
+  title only while the item is a child of `Overlay.overlay`, so its signals are blocked while
+  it moves, or their bindings would look again.
+- **To check a change of where popups are**, open the same ones in a plain `ApplicationWindow` of
+  the canvas's size and compare: a check has them all as there, since it has the window to itself
+  (`Stage.bare`), and so has the review but for what goes by `Window.height`.
+- **Esc goes to a prototype with an open popup first** (`Popups::escape()`), item by item from
+  the one with the keyboard, since a combo box closes its own list. In an open menu or list
+  the keys that are typed or step are the prototype's too (`Session.choosing`).
+- **The window has no `palette`**: prototypes' controls inherit the window's, and popups only
+  that. The review's own tooltips (`Tip`, not the attached `ToolTip`, which the prototypes
+  share) and scroll bars set their colours. Its popups at an item say where they are to be
+  (`wanted`): Qt's own place for them goes by the overlay, which is with the canvas. For the same
+  reason none takes a size from the overlay (`ShortcutsHelp.room`).
+- **A check fails on a key of `round.json` it does not know** (`mistakesIn()`): a new key goes there
+  too, besides `validate()` and the formats.
+- **A web page is its app's whole window** (`Review.appWindow()`), so a check gives it a window of
+  its size; the browser's own dialogs (`confirm()`) are popups like any other, in the page's layer.
+- **A note field saves whatever differs from the store**, focused or not: with its context menu
+  open the field has no focus, and a paste from it must be kept.
 - **Restoring a state must leave the prototype able to go on** (`uistate.cpp`): only what differs
   is written, with `QMetaProperty::write()`, which keeps a QML binding, and not at all where a
   bindable property has one (there it would not); Behaviors and Transitions are off meanwhile;
@@ -160,7 +219,7 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
   the scripts before its own, answers to its requests. `emulate()` and the scripts come before `Page.navigate`, in
   that order, since a page reads both as it starts.
 - **A page's state comes after the press** (`Stage.readPage()`): the page is another process. The capture
-  is named at once and written, then `Session::setCaptured()` puts the state into it, kept or not.
+  is named at once, and `Session::setCaptured()` puts the state into it, written already or not.
 - **A page is `loading` from the moment its data changes** (`WebPage.change()`), before it is told of it, or
   a view would settle on the page of the scenario before. A page out of sight waits until it is shown.
 - **What a page says is heard only of its latest load** (`WebPage.run`): one that was left goes on talking.

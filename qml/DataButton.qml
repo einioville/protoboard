@@ -23,9 +23,10 @@ AbstractButton {
     onClicked: review.togglePanel()
 
     Accessible.name: label.text
-    ToolTip.visible: hovered
-    ToolTip.text: review.panelOpen ? qsTr("Fold the data away (D)") : qsTr("See the data of this scenario (D)")
-    ToolTip.delay: 500
+    Tip {
+        visible: button.hovered
+        text: button.review.panelOpen ? qsTr("Fold the data away (D)") : qsTr("See the data of this scenario (D)")
+    }
 
     background: Rectangle {
         radius: height / 2

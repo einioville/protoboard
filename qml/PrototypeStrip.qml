@@ -36,10 +36,12 @@ Flow {
             onClicked: strip.review.show(modelData.id, strip.review.scenarioId)
 
             Accessible.name: (modelData.label || modelData.id) + (kept ? qsTr(", kept") : "") + (noteCount > 0 ? qsTr(", has notes") : "")
-            ToolTip.visible: hovered
-            ToolTip.text: (modelData.label || modelData.id) + (kept ? qsTr(" · kept") : "")
-                          + (noteCount > 0 ? " · " + (noteCount === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(noteCount)) : "")
-            ToolTip.delay: 300
+            Tip {
+                visible: letter.hovered
+                text: (letter.modelData.label || letter.modelData.id) + (letter.kept ? qsTr(" · kept") : "")
+                      + (letter.noteCount > 0 ? " · " + (letter.noteCount === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(letter.noteCount)) : "")
+                delay: 300
+            }
 
             background: Rectangle {
                 radius: Style.smallRadius

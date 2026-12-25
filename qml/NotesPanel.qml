@@ -35,8 +35,44 @@ ScrollView {
         onTriggered: if (row) panel.reveal(row)
     }
 
+    // The field being typed in stays in view, whichever way it got the keyboard: a new note's
+    // is below the others, and is in its place only once the rows are laid out.
+    readonly property Item typedIn: {
+        const field = Window.activeFocusItem
+        for (let item = field; item; item = item.parent) {
+            if (item === column)
+                return "cursorRectangle" in field ? field : null
+        }
+        return null
+    }
+    onTypedInChanged: Qt.callLater(revealTyped)
+    function revealTyped() {
+        if (!typedIn)
+            return
+        const view = contentItem
+        let top = typedIn.mapToItem(column, 0, 0).y
+        let height = typedIn.height
+        if (height > view.height) {
+            top += typedIn.cursorRectangle.y
+            height = typedIn.cursorRectangle.height
+        }
+        const y = Math.max(top + height - view.height, Math.min(top, view.contentY))
+        view.contentY = Math.max(0, Math.min(y, column.height - view.height))
+    }
+    Connections {
+        target: panel.typedIn
+        function onCursorRectangleChanged() { Qt.callLater(panel.revealTyped) }
+        function onHeightChanged() { Qt.callLater(panel.revealTyped) }
+    }
+    Connections {
+        target: panel.typedIn ? panel.typedIn.parent : null
+        function onYChanged() { Qt.callLater(panel.revealTyped) }
+    }
+
     ColumnLayout {
+        id: column
         width: panel.availableWidth
+        onHeightChanged: Qt.callLater(panel.revealTyped)
         spacing: Style.gap
 
         ColumnLayout {
@@ -88,7 +124,7 @@ ScrollView {
             Layout.fillWidth: true
             Layout.minimumHeight: 64
             placeholderText: qsTr("What do you think of this one as a whole?")
-            onTextChanged: if (activeFocus) panel.store.setProtoNote(panel.review.protoId, text)
+            onTextChanged: panel.store.setProtoNote(panel.review.protoId, text)
 
             function reload() { text = panel.store.proto(panel.review.protoId).note }
             Connections {
@@ -131,9 +167,10 @@ ScrollView {
                     focusPolicy: Qt.NoFocus
                     enabled: !group.current
                     onClicked: panel.review.show(panel.review.protoId, group.modelData.id)
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Show this scenario")
-                    ToolTip.delay: 500
+                    Tip {
+                        visible: title.hovered
+                        text: qsTr("Show this scenario")
+                    }
 
                     contentItem: Text {
                         text: qsTr("Notes · %1").arg(group.modelData.label || group.modelData.id)

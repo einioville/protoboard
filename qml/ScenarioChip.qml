@@ -26,10 +26,11 @@ AbstractButton {
     onClicked: review.show(review.protoId, scenario.id)
 
     Accessible.name: label.text + (noteCount > 0 ? qsTr(", has notes") : "")
-    ToolTip.visible: hovered
-    ToolTip.text: (scenario.description ? scenario.description + "\n" : "")
-                  + qsTr("Ctrl+PgUp / Ctrl+PgDn step through the scenarios")
-    ToolTip.delay: 500
+    Tip {
+        visible: chip.hovered
+        text: (chip.scenario.description ? chip.scenario.description + "\n" : "")
+              + qsTr("Ctrl+PgUp / Ctrl+PgDn step through the scenarios")
+    }
 
     background: Rectangle {
         radius: height / 2

@@ -23,6 +23,8 @@ Rectangle {
 
     implicitHeight: Math.min(room, column.implicitHeight + 24)
     color: Style.panel
+    // The scroll bars'.
+    palette { mid: Style.line; dark: Style.faint }
 
     Rectangle { width: parent.width; height: 1; color: Style.line }
 
@@ -67,9 +69,10 @@ Rectangle {
                             implicitWidth: startText.implicitWidth + 20
                             hoverEnabled: true
                             focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Take the values of %1; those you changed stay").arg(startText.text)
-                            ToolTip.delay: 500
+                            Tip {
+                                visible: start.hovered
+                                text: qsTr("Take the values of %1; those you changed stay").arg(startText.text)
+                            }
                             onClicked: {
                                 panel.review.startFrom(modelData.id)
                                 panel.refreshed()
@@ -180,9 +183,10 @@ Rectangle {
                             implicitWidth: name.implicitWidth + 20
                             hoverEnabled: true
                             focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Show this data again")
-                            ToolTip.delay: 500
+                            Tip {
+                                visible: again.hovered
+                                text: qsTr("Show this data again")
+                            }
                             onClicked: {
                                 panel.review.showSaved(saved.modelData)
                                 panel.refreshed()

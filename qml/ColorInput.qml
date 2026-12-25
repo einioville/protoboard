@@ -52,9 +52,9 @@ Row {
 
         Popup {
             id: popup
-            y: -height - 6
+            // For Popups, as in Tip.
+            readonly property point wanted: Qt.point(0, -implicitHeight - 6)
             padding: 12
-            margins: 8
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
             background: Rectangle {
                 radius: Style.radius

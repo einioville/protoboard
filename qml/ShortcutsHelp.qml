@@ -6,6 +6,9 @@ import "Style.js" as Style
 Popup {
     id: help
 
+    // The window's height; the overlay's is the canvas's (Popups).
+    required property real room
+
     readonly property var groups: [
         { title: qsTr("Tools"), keys: [
             ["1", qsTr("Use the prototype")], ["2", qsTr("Draw")], ["3", qsTr("Drop a pin")], ["4", qsTr("Erase from the note on show")],
@@ -25,7 +28,7 @@ Popup {
     focus: true
     padding: 24
     width: 530 + 2 * padding
-    height: Math.min(implicitHeight, Overlay.overlay ? Overlay.overlay.height - 40 : implicitHeight)
+    height: Math.min(implicitHeight, room - 40)
     background: Rectangle {
         radius: Style.radius
         color: Style.raised
@@ -34,6 +37,8 @@ Popup {
     contentItem: ScrollView {
         id: scroll
         clip: true
+        // The scroll bars'.
+        palette { mid: Style.line; dark: Style.faint }
         contentWidth: availableWidth
 
         Column {

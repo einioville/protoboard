@@ -59,7 +59,7 @@ ColumnLayout {
         Layout.minimumHeight: 56
         placeholderText: qsTr("A note for the whole round (optional)")
         text: submit.review.store.roundNote
-        onTextChanged: if (activeFocus) submit.review.store.setRoundNote(text)
+        onTextChanged: submit.review.store.setRoundNote(text)
     }
 
     GridLayout {

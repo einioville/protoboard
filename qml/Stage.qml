@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import "Style.js" as Style
 
 // One prototype in the current scenario, scaled down to fit or as large as the reviewer has
@@ -21,7 +22,10 @@ Item {
     readonly property real padding: 28
     readonly property real fitScale: Math.min(1, (width - 2 * padding) / canvasWidth,
                                               (height - 2 * padding - 22) / canvasHeight)
-    readonly property real shownScale: review.zoom > 0 ? review.zoom : Math.max(0.1, fitScale)
+    readonly property rect appWindow: review.appWindow(protoId)
+    // A check has the window to itself: the prototype is where the app's has it, at 100 %.
+    readonly property bool bare: review.session.checking
+    readonly property real shownScale: bare ? 1 : review.zoom > 0 ? review.zoom : Math.max(0.1, fitScale)
     // How far the canvas is off the middle of the stage: only while it does not all fit, and no
     // further than its edge.
     readonly property point offset: offsetFor(review.pan, shownScale)
@@ -60,31 +64,33 @@ Item {
     // Whether it is still on its way; QML is there at once.
     readonly property bool loading: page !== null && page.loading
 
-    // The capture last taken: {name, result, kept}, `result` its picture once it is grabbed.
-    // It is shown from memory and written once `kept`, after the stroke that began with it,
-    // which the writing would hold up.
-    property var taken: null
+    // The capture last taken, and its picture in memory once it is grabbed: what is shown
+    // until another note is, by when the picture is on disk. `takenResult` keeps it there.
+    property string taken: ""
     property url takenUrl
+    property var takenResult: null
 
     // Captures the prototype as it is now, for a note on it: its state at once, its picture
     // with the next frame. Returns the capture's name, "" when there is none.
     function capture(view) {
-        const shot = { name: review.session.capture(element, view), result: null, kept: false }
-        if (shot.name === "")
+        const name = review.session.capture(element, view)
+        if (name === "")
             return ""
-        readPage(shot.name)
-        taken = shot
+        readPage(name)
+        taken = name
         takenUrl = ""
         // Zoomed in, as sharp as the prototype it covers, within some 8 million pixels.
         const sharp = Math.max(1, Math.min(shownScale, Math.sqrt(8e6 / (canvasWidth * canvasHeight))))
         content.grabToImage(result => {
-            shot.result = result
-            if (taken === shot)
+            // The image itself, not `result` to save later: before Qt 6.10.1 that is
+            // deleted once this returns, with the stroke still going.
+            review.session.setPicture(name, result.image)
+            if (taken === name) {
+                takenResult = result
                 takenUrl = result.url
-            if (shot.kept)
-                savePicture(shot)
+            }
         }, Qt.size(Math.round(canvasWidth * sharp), Math.round(canvasHeight * sharp)))
-        return shot.name
+        return name
     }
     // Has the page on show say what state it is in, for the capture `name`, then calls `then`;
     // at once when the prototype is QML, whose state the capture has.
@@ -110,16 +116,16 @@ Item {
         if (page)
             page.again()
     }
-    function keepCapture() {
-        if (!taken || taken.kept)
-            return
-        taken.kept = true
-        review.session.keepCapture()
-        if (taken.result)
-            savePicture(taken)
+    Connections {
+        target: stage.review
+        function onPicturedChanged() {
+            if (stage.review.pictured !== stage.taken) {
+                stage.taken = ""
+                stage.takenUrl = ""
+                stage.takenResult = null
+            }
+        }
     }
-    // One that cannot be saved is taken again on submit (Review.conclude()).
-    function savePicture(shot) { shot.result.saveToFile(review.session.picturePath(shot.name)) }
 
     // Saves the component, without the notes, at full size as the PNG at `path`, then calls
     // `done` with whether it was saved.
@@ -199,9 +205,11 @@ Item {
     Item {
         id: frame
 
-        anchors.centerIn: parent
+        anchors.centerIn: stage.bare ? undefined : parent
         anchors.horizontalCenterOffset: stage.offset.x
         anchors.verticalCenterOffset: stage.offset.y - 11
+        x: -stage.appWindow.x
+        y: -stage.appWindow.y
         width: stage.canvasWidth
         height: stage.canvasHeight
         scale: stage.shownScale
@@ -256,7 +264,8 @@ Item {
 
                     required property var modelData
                     readonly property bool current: modelData.id === stage.protoId
-                    readonly property Item item: loader.item
+                    readonly property Item item: loader.item as Item
+                    readonly property alias popups: popups
                     readonly property bool isPage: stage.review.isPage(modelData)
                     readonly property Item page: pageLoader.item
                     readonly property string fault: page ? page.fault : error
@@ -264,6 +273,7 @@ Item {
                     property string error: ""
                     // Which of the scenario's `properties` the prototype has no property for.
                     property string propertyError: ""
+                    property bool notAnItem: false
                     // A type of the host's modules, made once, when the slot is first built:
                     // the Loader's sourceComponent then never changes under what it loaded.
                     readonly property string typeName: slot.modelData.type || ""
@@ -277,9 +287,11 @@ Item {
                     // Sets the scenario's `properties` (Review.properties) on the prototype's root, and puts back those an earlier scenario set and this one
                     // does not.
                     function applyProperties() {
-                        const item = loader.item
+                        const item = slot.item
                         if (!item)
                             return
+                        // For a popup that one of them opens.
+                        stage.review.session.seatOverlay(popups)
                         const properties = stage.review.properties
                         const names = Object.keys(properties)
                         for (const [name, binding] of overrides) {
@@ -311,12 +323,17 @@ Item {
                             }
                         }
                         propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
+                        if (stage !== stage.review.stage && stage.review.stage && stage.review.stage.currentSlot)
+                            stage.review.session.seatOverlay(stage.review.stage.currentSlot.popups)
                     }
 
                     // How the session tells which prototype a warning came from, and the window
                     // that one has the keyboard.
                     objectName: "protoboard-prototype:" + modelData.id
-                    anchors.fill: parent
+                    // Its own size also while another is on show, for a scenario to be applied at.
+                    readonly property size canvas: stage.review.canvasSize(modelData.id)
+                    width: canvas.width
+                    height: canvas.height
                     visible: current
                     onCurrentChanged: {
                         if (current) {
@@ -331,45 +348,71 @@ Item {
                         function onPropertiesChanged() { slot.applyProperties() }
                     }
 
-                    Loader {
-                        id: loader
-                        anchors.fill: parent
-                        active: slot.built && !slot.isPage
-                        source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
-                        sourceComponent: slot.typeComponent
-                        onStatusChanged: {
-                            if (status !== Loader.Error)
-                                return
-                            slot.error = slot.typeName
-                                ? (slot.typeComponent.errorString().trim()
-                                   || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
-                                : stage.loadError(source)
+                    // Has the prototype alone in it, for Popups.
+                    Item {
+                        id: holder
+                        width: slot.width
+                        height: slot.height
+
+                        Loader {
+                            id: loader
+                            anchors.fill: parent
+                            active: slot.built && !slot.isPage && !slot.notAnItem
+                            source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
+                            sourceComponent: slot.typeComponent
+                            onStatusChanged: {
+                                if (status !== Loader.Error)
+                                    return
+                                slot.error = slot.typeName
+                                    ? (slot.typeComponent.errorString().trim()
+                                       || qsTr("%1: its object could not be created; the app's warnings say why").arg(slot.typeName))
+                                    : stage.loadError(source)
+                            }
+                            onLoaded: {
+                                // A Window, a Popup or a QtObject loads too, with nothing on the
+                                // canvas to show for it.
+                                if (!(item instanceof Item)) {
+                                    slot.error = qsTr("its root is not an Item, so there is nothing to show; put it inside one")
+                                    Qt.callLater(() => slot.notAnItem = true)
+                                    return
+                                }
+                                stage.review.session.hostPopups(item, holder, popups, popups.Overlay.overlay)
+                                slot.takesScenario = "scenario" in item
+                                slot.applyProperties()
+                            }
                         }
-                        onLoaded: {
-                            slot.takesScenario = "scenario" in item
-                            slot.applyProperties()
+
+                        // By its file, since it imports Qt WebEngine: a host without it never loads it.
+                        Loader {
+                            id: pageLoader
+
+                            readonly property bool wanted: slot.built && slot.isPage
+
+                            anchors.fill: parent
+                            onWantedChanged: open()
+                            Component.onCompleted: open()
+                            function open() {
+                                if (wanted && status === Loader.Null)
+                                    setSource("WebPage.qml", { review: stage.review, proto: slot.modelData })
+                            }
+                            onStatusChanged: if (status === Loader.Error) slot.error = stage.loadError(source)
+                            onLoaded: {
+                                // The browser's own popups: a select's list, an alert.
+                                stage.review.session.hostPopups(item, holder, popups, popups.Overlay.overlay)
+                                item.shown = Qt.binding(() => slot.current && stage.visible)
+                            }
                         }
                     }
 
-                    // By its file, since it imports Qt WebEngine: a host without it never loads it.
-                    Loader {
-                        id: pageLoader
-
-                        readonly property bool wanted: slot.built && slot.isPage
-
-                        anchors.fill: parent
-                        onWantedChanged: open()
-                        Component.onCompleted: open()
-                        function open() {
-                            if (wanted && status === Loader.Null)
-                                setSource("WebPage.qml", { review: stage.review, proto: slot.modelData })
-                        }
-                        onStatusChanged: if (status === Loader.Error) slot.error = stage.loadError(source)
-                        onLoaded: item.shown = Qt.binding(() => slot.current && stage.visible)
+                    // The prototype's open popups, which Popups gives its place.
+                    Item {
+                        id: popups
+                        readonly property bool live: !stage.annotatable || stage.review.mode === "use"
+                        readonly property rect appWindow: stage.review.appWindow(slot.modelData.id)
                     }
 
                     Binding {
-                        target: loader.item
+                        target: slot.item
                         property: "scenario"
                         value: stage.review.base.data || ({})
                         when: slot.takesScenario && loader.status === Loader.Ready
@@ -412,7 +455,7 @@ Item {
                 anchors.fill: parent
                 mipmap: true
                 source: name === "" ? ""
-                    : stage.taken && stage.taken.name === name ? stage.takenUrl
+                    : stage.taken === name ? stage.takenUrl
                     : stage.review.session.hasCapture(name) ? stage.review.session.pictureUrl(name) : ""
             }
         }

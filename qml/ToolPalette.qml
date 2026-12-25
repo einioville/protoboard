@@ -65,9 +65,10 @@ Rectangle {
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true
                 Accessible.name: [qsTr("Red pen"), qsTr("Amber pen"), qsTr("Blue pen"), qsTr("White pen")][index]
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                ToolTip.delay: 500
+                Tip {
+                    visible: swatch.hovered
+                    text: swatch.Accessible.name
+                }
                 onClicked: {
                     tools.review.penIndex = index
                     if (tools.review.mode === "use" || tools.review.mode === "erase")
@@ -98,10 +99,11 @@ Rectangle {
             focusPolicy: Qt.NoFocus
             hoverEnabled: true
             onClicked: tools.review.thick = !tools.review.thick
-            ToolTip.visible: hovered
-            ToolTip.text: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
-            Accessible.name: ToolTip.text
-            ToolTip.delay: 500
+            Accessible.name: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
+            Tip {
+                visible: widthButton.hovered
+                text: widthButton.Accessible.name
+            }
 
             background: Rectangle {
                 radius: Style.smallRadius

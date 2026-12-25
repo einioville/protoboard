@@ -29,3 +29,13 @@ var gap = 12
 var font = 14
 var smallFont = 12
 var titleFont = 17
+
+// Where the badge of a pin at (x, y) goes: up and to the right of its spot, or to the left or
+// down where the canvas, `width` wide, ends, so all of it is on the picture. As
+// noteimage.cpp has it.
+var pinSize = 24
+function pinBadge(x, y, width) {
+    var tipRight = x + pinSize > width && x >= pinSize
+    var tipTop = y < pinSize
+    return { x: tipRight ? x - pinSize : x, y: tipTop ? y : y - pinSize, tipRight: tipRight, tipTop: tipTop }
+}

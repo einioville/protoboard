@@ -21,10 +21,6 @@ namespace {
 constexpr qint64 kMaxSafeInteger = 9007199254740991LL;
 constexpr qsizetype kMaxPoints = 100000;
 
-const QRegularExpression &sourceNamePattern() {
-    static const QRegularExpression re(QStringLiteral("\\A[a-z][a-z0-9-]*\\z"));
-    return re;
-}
 const QRegularExpression &entryNamePattern() {
     static const QRegularExpression re(QStringLiteral("\\A[a-z0-9][a-z0-9-]*\\z"));
     return re;
@@ -115,8 +111,12 @@ struct Gen {
     double stepValue = 0;
     double lastT = -INFINITY;
 
-    // The value at sample `i` of `n`, at `t` seconds from now; `t0` is the first sample's.
-    double next(qsizetype i, qsizetype n, double t, double t0) {
+    // In whole milliseconds, as the app gets the times: samples every 0.1 s add up to a hair
+    // less than the second they are to change at.
+    static qint64 ms(double seconds) { return std::llround(seconds * 1000.0); }
+
+    // The value at `t` seconds from now; `first` and `last` are the first and last sample's.
+    double next(double t, double first, double last) {
         switch (type) {
         case Constant:
             return value;
@@ -131,16 +131,16 @@ struct Gen {
                 stepValue = base;
             }
             lastT = t;
-            while (nextChange < changes.size() && changes.at(nextChange).first <= t) {
+            while (nextChange < changes.size() && ms(changes.at(nextChange).first) <= ms(t)) {
                 stepValue = changes.at(nextChange++).second;
             }
             return stepValue;
         case Ramp:
-            return n <= 1 ? start : start + (end - start) * double(i) / double(n - 1);
+            return last > first ? start + (end - start) * (t - first) / (last - first) : start;
         case Spike:
-            return (t >= at && t < at + length) ? by : 0.0;
+            return (ms(t) >= ms(at) && ms(t) < ms(at + length)) ? by : 0.0;
         case Cycle:
-            return std::fmod(t - t0, on + off) < on ? high : low;
+            return ms(t - first) % std::max<qint64>(1, ms(on + off)) < ms(on) ? high : low;
         }
         return 0;
     }
@@ -628,7 +628,11 @@ private:
                 return {};
             }
             if (*to < *from) {
-                fail(loc / QStringLiteral("to"), QStringLiteral("\"to\" comes before \"from\""));
+                if (obj.contains(QStringLiteral("to"))) {
+                    fail(loc / QStringLiteral("to"), QStringLiteral("\"to\" comes before \"from\""));
+                } else {
+                    fail(loc / QStringLiteral("from"), QStringLiteral("\"from\" is after now, where the samples end without a \"to\""));
+                }
                 return {};
             }
             const double count = std::floor((*to - *from) / *step + 1e-9) + 1;
@@ -647,7 +651,7 @@ private:
                 channel.t << *from + double(i) * *step;
             }
             for (qsizetype i = 0; i < channel.t.size(); ++i) {
-                channel.v << gen.next(i, channel.t.size(), channel.t.at(i), channel.t.value(0));
+                channel.v << gen.next(channel.t.at(i), channel.t.first(), channel.t.last());
             }
         }
         if (obj.contains(QStringLiteral("add")) && !addTerms(obj.value(QStringLiteral("add")), loc / QStringLiteral("add"), 1, &channel)) {
@@ -713,9 +717,8 @@ private:
             if (!parseGen(array.at(k).toObject(), loc / k, {}, seedFor(channel->label, seedBase + k), &gen)) {
                 return false;
             }
-            const qsizetype n = channel->t.size();
-            for (qsizetype i = 0; i < n; ++i) {
-                channel->v[i] += gen.next(i, n, channel->t.at(i), channel->t.at(0));
+            for (qsizetype i = 0; i < channel->t.size(); ++i) {
+                channel->v[i] += gen.next(channel->t.at(i), channel->t.first(), channel->t.last());
             }
         }
         return true;

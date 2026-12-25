@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Shapes
+import "Style.js" as Style
 
 // The marks of the note on show over one view, in the component's own pixels: what a note's
 // image has too (noteimage.cpp draws them the same). Takes input while drawing, pinning or
@@ -89,8 +90,11 @@ Item {
         n: overlay.isPin ? overlay.note.n : 0
         pin: true
         color: overlay.isPin ? overlay.note.color : "transparent"
-        x: overlay.isPin ? overlay.note.x : 0
-        y: overlay.isPin ? overlay.note.y - height : 0
+        readonly property var place: overlay.isPin ? Style.pinBadge(overlay.note.x, overlay.note.y, overlay.width) : { x: 0, y: 0 }
+        x: place.x
+        y: place.y
+        tipRight: !!place.tipRight
+        tipTop: !!place.tipTop
     }
 
     Component {
@@ -138,6 +142,7 @@ Item {
 
         onPressed: mouse => {
             const mode = overlay.review.mode
+            overlay.review.marking = true
             if (mode === "draw") {
                 overlay.endLive()
                 overlay.made = overlay.store.joins(overlay.viewKey) ? null : overlay.review.capture()
@@ -148,7 +153,7 @@ Item {
                 overlay.review.captured()
             } else if (mode === "erase") {
                 overlay.store.beginErasing()
-                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale)
+                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale, overlay.width)
             }
         }
         onPositionChanged: mouse => {
@@ -168,10 +173,11 @@ Item {
                     }
                 }
             } else if (mode === "erase") {
-                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale)
+                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale, overlay.width)
             }
         }
         onReleased: {
+            overlay.review.marking = false
             overlay.store.endErasing()
             if (overlay.live.length === 0)
                 return
@@ -183,6 +189,7 @@ Item {
             overlay.review.captured()
         }
         onCanceled: {
+            overlay.review.marking = false
             overlay.store.endErasing()
             overlay.endLive()
             overlay.review.captured()

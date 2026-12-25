@@ -1,0 +1,17 @@
+{
+    "format": "protoboard-round/1",
+    "title": "Heater row",
+    "round": 1,
+    "brief": "A row whose menu, list and dialog open over it: they stay on the stage, where they can be used and drawn on.",
+    "canvas": { "width": 480, "height": 260 },
+    "scenarios": [
+        { "id": "closed", "label": "Closed" },
+        { "id": "menu", "label": "Menu open", "properties": { "shows": "menu" } },
+        { "id": "list", "label": "List open", "properties": { "shows": "list" } },
+        { "id": "dialog", "label": "Asks first", "properties": { "shows": "dialog" } }
+    ],
+    "prototypes": [
+        { "id": "A", "label": "Row with a menu", "file": "A.qml",
+          "summary": "The mode in the row, everything else behind the dots." }
+    ]
+}

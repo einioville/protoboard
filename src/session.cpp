@@ -1,15 +1,16 @@
 #include "session.hh"
 
+#include "convert.hh"
 #include "noteimage.hh"
 #include "sourceadapter.hh"
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJSValue>
 #include <QLockFile>
 #include <QMetaProperty>
 #include <QQmlEngine>
@@ -31,6 +32,7 @@ namespace protoboard {
 namespace {
 
 constexpr auto kRoundFile = "round.json";
+constexpr auto kRoundFormat = "protoboard-round/1";
 constexpr auto kDraftFile = "review-draft.json";
 constexpr auto kLockFile = "review.lock";
 constexpr auto kCheckLockFile = "check.lock";
@@ -389,6 +391,72 @@ QStringList pageProblems(const QJsonObject &round, bool web, const QList<SourceA
     return errors;
 }
 
+// What is wrong in a round.json that opens all the same, one line per problem: a key no part
+// of protoboard reads (a misspelled "properties" leaves the prototypes their defaults, and
+// everything looks well) and a value that is not what its key takes.
+QStringList mistakesIn(const QJsonObject &round) {
+    enum Type { Text, Number, Size, Bool, Any };
+    using Keys = QList<QPair<QLatin1String, Type>>;
+    static const Keys roundKeys{{QLatin1String("format"), Text}, {QLatin1String("title"), Text}, {QLatin1String("round"), Number},
+                                {QLatin1String("brief"), Text}, {QLatin1String("canvas"), Any}, {QLatin1String("settle"), Any},
+                                {QLatin1String("scenarios"), Any}, {QLatin1String("prototypes"), Any},
+                                {QLatin1String("ranges"), Any}, {QLatin1String("answers"), Any}, {QLatin1String("web"), Any}};
+    static const Keys canvasKeys{{QLatin1String("width"), Size}, {QLatin1String("height"), Size},
+                                 {QLatin1String("background"), Text}, {QLatin1String("backdrop"), Text},
+                                 {QLatin1String("window"), Bool}};
+    static const Keys scenarioKeys{{QLatin1String("id"), Text}, {QLatin1String("label"), Text}, {QLatin1String("description"), Text},
+                                   {QLatin1String("sources"), Any}, {QLatin1String("properties"), Any},
+                                   {QLatin1String("data"), Any}, {QLatin1String("setup"), Text}, {QLatin1String("web"), Any}};
+    static const Keys prototypeKeys{{QLatin1String("id"), Text}, {QLatin1String("label"), Text}, {QLatin1String("summary"), Text},
+                                    {QLatin1String("file"), Text}, {QLatin1String("type"), Text}, {QLatin1String("url"), Text}, {QLatin1String("baseline"), Bool},
+                                    {QLatin1String("width"), Size}, {QLatin1String("height"), Size}, {QLatin1String("settle"), Any}};
+    QStringList mistakes;
+    const auto at = [&](const QString &where, const QString &reason) {
+        mistakes << QStringLiteral("round.json at %1: %2").arg(where, reason);
+    };
+    const auto look = [&](const QJsonObject &object, const Keys &keys, const QString &where) {
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            const auto key = std::find_if(keys.begin(), keys.end(), [&](const auto &known) { return it.key() == known.first; });
+            const QString place = where + QLatin1Char('/') + it.key();
+            if (key == keys.end()) {
+                QStringList known;
+                for (const auto &[name, type] : keys) {
+                    known << name;
+                }
+                at(place, QStringLiteral("unknown key \"%1\" (it takes %2)").arg(it.key(), known.join(QStringLiteral(", "))));
+            } else if (key->second == Text && !it->isString()) {
+                at(place, QStringLiteral("expected text"));
+            } else if (key->second == Number && !it->isDouble()) {
+                at(place, QStringLiteral("expected a number"));
+            } else if (key->second == Size && !(it->toDouble() > 0)) {
+                at(place, QStringLiteral("expected a size in pixels"));
+            } else if (key->second == Bool && !it->isBool()) {
+                at(place, QStringLiteral("expected true or false"));
+            }
+        }
+    };
+    look(round, roundKeys, QString());
+    if (const QJsonValue format = round.value(QStringLiteral("format")); format.isString() && format.toString() != QLatin1String(kRoundFormat)) {
+        at(QStringLiteral("/format"), QStringLiteral("expected \"%1\"").arg(QLatin1String(kRoundFormat)));
+    }
+    if (const QJsonValue canvas = round.value(QStringLiteral("canvas")); canvas.isObject()) {
+        look(canvas.toObject(), canvasKeys, QStringLiteral("/canvas"));
+        const QString background = canvas.toObject().value(QStringLiteral("background")).toString();
+        if (!background.isEmpty() && !QColor::isValidColorName(background)) {
+            at(QStringLiteral("/canvas/background"), QStringLiteral("\"%1\" is not a colour").arg(background));
+        }
+    } else if (!canvas.isUndefined()) {
+        at(QStringLiteral("/canvas"), QStringLiteral("expected an object"));
+    }
+    for (const auto &[list, keys] : {qMakePair(QStringLiteral("scenarios"), &scenarioKeys), qMakePair(QStringLiteral("prototypes"), &prototypeKeys)}) {
+        const QJsonArray entries = round.value(list).toArray();
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            look(entries.at(i).toObject(), *keys, QStringLiteral("/%1/%2").arg(list).arg(i));
+        }
+    }
+    return mistakes;
+}
+
 // Why `draft` is not one the window can restore, "" when it is: what Store.restore() and
 // the notes it rebuilds read, in the types they read it as.
 QString checkDraft(const QJsonObject &draft) {
@@ -620,6 +688,7 @@ constexpr auto kWindowSize = "window/size";
 
 Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *web, QObject *parent)
     : QObject(parent), m_dir(dir), m_checking(checking), m_web(web) {
+    connect(&m_popups, &Popups::choosingChanged, this, &Session::choosingChanged);
     // The round's lock comes first, before anything is read or written: two windows on one
     // round would overwrite each other's draft and answer, and two checks each other's
     // renders and report, even one that only reports a broken round.json.
@@ -641,6 +710,12 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
     }
     if (m_error.isEmpty()) {
         m_error = pageProblems(round, m_web != nullptr, sources).join(QLatin1Char('\n'));
+    }
+    if (m_error.isEmpty()) {
+        m_mistakes = mistakesIn(round);
+        for (const QString &mistake : std::as_const(m_mistakes)) {
+            qWarning("protoboard: %s", qPrintable(mistake));
+        }
     }
     // A round that cannot be reviewed leaves what an earlier review wrote as it was.
     if (m_error.isEmpty()) {
@@ -740,8 +815,19 @@ QString Session::capture(QObject *prototype, const QString &view) {
     for (int i = 1; name.isEmpty() || QFile::exists(statePath(name)); ++i) {
         name = QStringLiteral("%1--%2").arg(view).arg(i);
     }
-    m_captured = {name, UiState::capture(prototype)};
+    m_captured.insert(name, {UiState::capture(prototype), {}, false});
     return name;
+}
+
+// The state of a capture's file, over what was there of it.
+void Session::writeState(const QString &capture, const QJsonObject &state) const {
+    // Not writeFile(): that waits for the disk, for seconds when it is busy, with the reviewer
+    // drawing. No other capture has this name, so nothing is lost if it is cut short.
+    QFile file(statePath(capture));
+    if (!file.open(QIODevice::WriteOnly) || file.write(UiState::toText(state)) < 0) {
+        qWarning("protoboard: cannot write %s: %s", qPrintable(file.fileName()), qPrintable(file.errorString()));
+        file.remove();
+    }
 }
 
 void Session::setCaptured(const QString &capture, const QString &state) {
@@ -749,16 +835,10 @@ void Session::setCaptured(const QString &capture, const QString &state) {
     if (object.isEmpty()) {
         return;
     }
-    const bool kept = m_captured.first != capture;
-    if (kept && !QFile::exists(statePath(capture))) {
-        return;  // given up meanwhile
-    }
-    if (kept) {
-        keepCapture();
-    }
-    m_captured = {capture, object};
-    if (kept) {
-        keepCapture();
+    if (const auto it = m_captured.find(capture); it != m_captured.end() && !it->kept) {
+        it->state = object;
+    } else if (QFile::exists(statePath(capture))) {
+        writeState(capture, object);
     }
 }
 
@@ -767,18 +847,41 @@ QString Session::capturedState(const QString &capture) const {
     return !capture.isEmpty() && file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
+void Session::setPicture(const QString &capture, const QImage &picture) {
+    if (const auto it = m_captured.find(capture); it != m_captured.end()) {
+        it->picture = picture;
+        writeCaptures();
+    }
+}
+
 void Session::keepCapture() {
-    if (m_captured.first.isEmpty()) {
-        return;
+    for (Capture &capture : m_captured) {
+        capture.kept = true;
     }
-    // Not writeFile(): that waits for the disk, for seconds when it is busy, with the reviewer
-    // drawing. This file replaces none, so nothing is lost if it is cut short.
-    QFile file(statePath(m_captured.first));
-    if (!file.open(QIODevice::WriteOnly) || file.write(UiState::toText(m_captured.second)) < 0) {
-        qWarning("protoboard: cannot write %s: %s", qPrintable(file.fileName()), qPrintable(file.errorString()));
-        file.remove();
+    writeCaptures();
+}
+
+void Session::writeCaptures() {
+    for (auto it = m_captured.begin(); it != m_captured.end();) {
+        if (!it->kept) {
+            ++it;
+            continue;
+        }
+        if (!it->state.isEmpty()) {
+            writeState(it.key(), it->state);
+            it->state = {};
+        }
+        if (it->picture.isNull()) {
+            ++it;  // it is on its way
+            continue;
+        }
+        // One that cannot be written is taken again on submit (Review.conclude()).
+        if (const QString path = picturePath(it.key()); !it->picture.save(path, "png")) {
+            qWarning("protoboard: cannot write %s", qPrintable(path));
+            QFile::remove(path);
+        }
+        it = m_captured.erase(it);
     }
-    m_captured = {};
 }
 
 QString Session::statePath(const QString &capture) const {
@@ -959,18 +1062,12 @@ QVariantMap Session::checkProperty(QObject *object, const QString &name, const Q
     if (!property.isWritable()) {
         return refused(QStringLiteral("cannot set \"%1\": it is read-only").arg(name));
     }
-    const QMetaType type = property.metaType();
-    QVariant converted = value;
-    if (type != QMetaType::fromType<QVariant>() && type != QMetaType::fromType<QJSValue>()
-        && converted.metaType() != type && !converted.convert(type)) {
+    const std::optional<QVariant> converted = convertTo(value, property.metaType());
+    if (!converted) {
         return refused(QStringLiteral("\"%1\" (%2) cannot take %3")
-                           .arg(name, QString::fromLatin1(type.name()),
-                                QString::fromUtf8(QJsonDocument(QJsonArray{QJsonValue::fromVariant(value)})
-                                                      .toJson(QJsonDocument::Compact))
-                                    .mid(1)
-                                    .chopped(1)));
+                           .arg(name, QString::fromLatin1(property.metaType().name()), toText(value)));
     }
-    return {{QStringLiteral("error"), QString()}, {QStringLiteral("value"), converted}};
+    return {{QStringLiteral("error"), QString()}, {QStringLiteral("value"), *converted}};
 }
 
 QString Session::saveDraft(const QString &draft) {
@@ -1113,10 +1210,11 @@ void Session::finishCheck(const QVariantList &rendered) {
     QTextStream out(stdout);
     int failed = 0;
     // What is wrong with the round itself, not with one view.
-    QString error = m_error;
-    if (error.isEmpty() && !m_unknownAnswers.isEmpty()) {
-        error = QStringLiteral("round.json at /answers: the round before has no note %1").arg(m_unknownAnswers.join(QStringLiteral(", ")));
+    QStringList problems = m_mistakes;
+    if (!m_unknownAnswers.isEmpty()) {
+        problems << QStringLiteral("round.json at /answers: the round before has no note %1").arg(m_unknownAnswers.join(QStringLiteral(", ")));
     }
+    const QString error = m_error.isEmpty() ? problems.join(QLatin1Char('\n')) : m_error;
     QVariantList views;
     for (const QVariant &entry : rendered) {
         QVariantMap view = entry.toMap();

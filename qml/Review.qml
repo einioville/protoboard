@@ -124,6 +124,9 @@ QtObject {
     readonly property string pictured: taking || (store.shown ? store.shown.capture || "" : "")
     property bool busy: false
     property string busyText: ""
+    // The pen is down: the stroke is the view's and the note's it began on, so neither
+    // changes until it is up.
+    property bool marking: false
     property bool finished: false
     // The window was closed: the review ends as soon as what it is busy with is done.
     property bool closing: false
@@ -253,7 +256,7 @@ QtObject {
     }
     // Gives the reviewer's own scenario another; the round's, or none, takes it back.
     function adjust(source, name, own, value) {
-        if (busy || !isCustom)
+        if (busy || marking || !isCustom)
             return
         // A note on show is of the data as it was: from here on it is another.
         if (store.shown)
@@ -282,7 +285,7 @@ QtObject {
     // Goes to it from one of the round's, starting anew from that one; when it had started from
     // there already, as it was left.
     function customiseFrom(from) {
-        if (busy)
+        if (busy || marking)
             return
         if (custom.from !== from)
             setCustom(from)
@@ -292,7 +295,7 @@ QtObject {
     // Starts it from another of the round's, keeping the values given, but for those the other
     // has already, or has no place for.
     function startFrom(from) {
-        if (busy || from === custom.from)
+        if (busy || marking || from === custom.from)
             return
         if (store.shown)
             useNote()
@@ -318,7 +321,7 @@ QtObject {
         setCustom(from, next)
     }
     function resetCustom() {
-        if (busy)
+        if (busy || marking)
             return
         if (store.shown)
             useNote()
@@ -332,7 +335,7 @@ QtObject {
     function saveScenario(label) { store.addScenario(label, custom) }
     // Shows data saved so again.
     function showSaved(saved) {
-        if (busy)
+        if (busy || marking)
             return
         hideNote()
         setCustom(saved.from, saved.adjusted)
@@ -344,10 +347,22 @@ QtObject {
             store.setSelected(protoId, !store.proto(protoId).selected)
     }
 
+    // Where the app's window is, as the canvas of prototype `id` has it: the canvas itself when that
+    // is the whole window, as it is for a web page, else one of a common size with the canvas in its
+    // middle.
+    function appWindow(id) {
+        const own = canvasSize(id)
+        const whole = canvas.window || isPage(prototypes[protoIndex(id)] || {})
+        const width = whole ? own.width : Math.max(own.width, 1600)
+        const height = whole ? own.height : Math.max(own.height, 980)
+        return Qt.rect(-Math.round((width - own.width) / 2), -Math.round((height - own.height) / 2), width, height)
+    }
     // The size prototype `id` is made at.
     function canvasSize(id) {
         const proto = prototypes[protoIndex(id)] || {}
-        return Qt.size(proto.width || canvas.width || 400, proto.height || canvas.height || 300)
+        // One in the round may be none ("300px"), which a check tells.
+        const size = (own, common, other) => own > 0 ? own : common > 0 ? common : other
+        return Qt.size(size(proto.width, canvas.width, 400), size(proto.height, canvas.height, 300))
     }
 
     // What a new note is made on: what the stage shows at this moment. That is the picture of
@@ -361,7 +376,7 @@ QtObject {
     // The note is made, or given up.
     function captured() {
         taking = ""
-        stage.keepCapture()
+        session.keepCapture()
     }
 
     // Opens a note on the stage, going to its view first: its marks, over the prototype as it
@@ -369,7 +384,7 @@ QtObject {
     // picture, with the data the note was made on.
     function showNote(key, n) {
         const note = store.find(key, n)
-        if (busy || !note || store.isShown(key, n))
+        if (busy || marking || !note || store.isShown(key, n))
             return
         const view = key.split("|")
         if (view[1] === customId)
@@ -381,8 +396,8 @@ QtObject {
     }
     // Takes back the last change to the notes, or makes it again, and shows where it was.
     // `typing`: the note's field keeps the keyboard.
-    function undo(typing) { if (!busy) follow(() => store.undo(), typing) }
-    function redo(typing) { if (!busy) follow(() => store.redo(), typing) }
+    function undo(typing) { if (!busy && !marking) follow(() => store.undo(), typing) }
+    function redo(typing) { if (!busy && !marking) follow(() => store.redo(), typing) }
     function follow(change, typing) {
         const before = pictured
         const at = change()
@@ -433,8 +448,13 @@ QtObject {
 
     // Shows another view.
     function show(nextProto, nextScenario) {
-        if (!busy && (nextProto !== protoId || nextScenario !== scenarioId))
+        if (!busy && !marking && (nextProto !== protoId || nextScenario !== scenarioId))
             select(nextProto, nextScenario)
+    }
+    // One step back: out of the note and the tool.
+    function stepBack() {
+        hideNote()
+        mode = "use"
     }
 
     // The least time a view of prototype `id` takes to settle, in ms: its own `settle`,

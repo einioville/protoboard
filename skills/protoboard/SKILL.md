@@ -32,7 +32,8 @@ sources the host declares (the adapters its `main.cpp` passes to `protoboard::op
 
 Read the element's code and every place it is used. Write down:
 
-- the **canvas**: its size where it lives (in a layout, compute it), and what it sits on. For a web
+- the **canvas**: its size where it lives (in a layout, compute it), what it sits on, and
+  whether it is the app's whole window (a page, `"window": true`) or a part of it. For a web
   page, the screen it is made for and what `web` says of it: [formats.md](formats.md#web) has the
   iPhones. When the project does not say which phone, or whether it runs in Safari or from the home
   screen, ask;
@@ -42,7 +43,7 @@ Read the element's code and every place it is used. Write down:
   data*), and add it to the project's notes; never rebuild the app's data format inside
   a round;
 - the **scenarios** that matter: typical, empty or missing data, extremes (long text, big and
-  small numbers), and its distinct states (loading, error, charging, playing…).
+  small numbers), and its distinct states (loading, error, charging, playing, a menu open…).
 
 Done when each of the three is written down with numbers and names, not guesses.
 
@@ -101,8 +102,9 @@ On a machine with no display at all (CI, SSH, a cloud session) this aborts with 
 and writes no `check.json`: put `xvfb-run -a` in front of it.
 
 It renders every prototype in every scenario into `<round>/check/` and exits 1 if any
-failed to load or a scenario's data was bad (each error names the scenario, the source and
-the place in the file), with the errors on stdout. Fix what failed. Then look at every render
+failed to load, a scenario's data was bad (each error names the scenario, the source and
+the place in the file) or round.json has a key or value protoboard does not know, with the
+errors on stdout. Fix what failed. Then look at every render
 yourself and judge it as the user will (one caught still loading needs a `settle` on its
 prototype): clipped or overlapping text, wrong data, empty
 areas, something that does not match its summary, content cut at the canvas edge (the user
@@ -152,5 +154,10 @@ the scenario it is `from`, with the `adjusted` values in it.
   "combine these"; when the notes do not say how, ask. Then the project's after-build steps.
 - `cancelled` (exit 2): the window was closed. The notes so far are in the file; ask the
   user how to go on.
+
+Exit 1 means there was no review, or its answer could not be saved: a `feedback.json` in the
+folder is then an earlier review's. The output says why (round.json does not open, another
+window has the round open, the folder cannot be written). Put it right and present again; what
+the round's draft holds of the user's notes comes back.
 
 When a note is ambiguous, ask about that note, quoting its number, before building on a guess.

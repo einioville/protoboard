@@ -46,9 +46,10 @@ RowLayout {
         enabled: !row.review.busy
         scale: hovered ? 1.12 : 1
         Accessible.name: row.shown ? qsTr("Close note %1").arg(row.note.n) : qsTr("Show note %1").arg(row.note.n)
-        ToolTip.visible: hovered && !row.shown
-        ToolTip.text: qsTr("Show this note on the UI as it was then")
-        ToolTip.delay: 500
+        Tip {
+            visible: badge.hovered && !row.shown
+            text: qsTr("Show this note on the UI as it was then")
+        }
         onClicked: row.shown ? row.review.hideNote() : row.review.showNote(row.viewKey, row.note.n)
         HoverHandler { cursorShape: Qt.PointingHandCursor }
 
@@ -87,7 +88,7 @@ RowLayout {
             Layout.fillWidth: true
             text: row.note.text
             placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
-            onTextChanged: if (activeFocus) row.store.setText(row.viewKey, row.note.n, text)
+            onTextChanged: row.store.setText(row.viewKey, row.note.n, text)
             marked: row.shown
             onPressed: row.review.showNote(row.viewKey, row.note.n)
             onCommitted: if (row.shown) row.review.hideNote()

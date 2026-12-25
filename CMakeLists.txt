@@ -74,6 +74,7 @@ qt_add_qml_module(protoboard
         qml/Store.qml
         qml/SubmitPanel.qml
         qml/Tag.qml
+        qml/Tip.qml
         qml/ToolPalette.qml
         qml/ValueInput.qml
         ${protoboard_web_qml}
@@ -85,6 +86,8 @@ qt_add_qml_module(protoboard
         src/sourceadapter.hh src/sourceadapter.cpp
         src/scenariodata.hh src/scenariodata.cpp
         src/uistate.hh src/uistate.cpp
+        src/popups.hh src/popups.cpp
+        src/convert.hh src/convert.cpp
         src/noteimage.hh src/noteimage.cpp
 )
 

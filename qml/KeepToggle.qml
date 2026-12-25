@@ -23,10 +23,12 @@ AbstractButton {
     onClicked: review.store.setSelected(protoId, !kept)
 
     Accessible.name: kept ? qsTr("Kept") : qsTr("Keep this one")
-    ToolTip.visible: hovered
-    ToolTip.text: (kept ? qsTr("Kept - click to drop") : qsTr("Keep this one"))
-                  + (protoId === review.protoId ? " (K)" : "")
-    ToolTip.delay: 400
+    Tip {
+        visible: toggle.hovered
+        text: (toggle.kept ? qsTr("Kept - click to drop") : qsTr("Keep this one"))
+              + (toggle.protoId === toggle.review.protoId ? " (K)" : "")
+        delay: 400
+    }
 
     background: Rectangle {
         radius: toggle.compact ? width / 2 : Style.smallRadius

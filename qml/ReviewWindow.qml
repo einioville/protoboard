@@ -15,13 +15,18 @@ ApplicationWindow {
     // The web page with the keyboard in it, null when none has it. It gets the window's keys only
     // while a field of its own has it.
     readonly property Item focusedPage: pageOf(activeFocusItem)
-    readonly property bool typing: focusedPage !== null ? focusedPage.pageTyping
-                                                        : activeFocusItem !== null && ("cursorPosition" in activeFocusItem)
+    // Into a field, unless it is in a prototype no longer on show, which leaves it the keyboard.
+    readonly property bool typing: activeFocusItem !== null && activeFocusItem.visible
+        && (focusedPage !== null ? focusedPage.pageTyping : "cursorPosition" in activeFocusItem)
     // A part of the prototype that is no text field but takes keys has the keyboard: a list with
     // type-ahead, a keypad.
     readonly property bool inPrototype: !typing && focusedPage === null && session.takesKeys(activeFocusItem)
-    // Keys that would be typed are the window's only while nothing else could want them.
-    readonly property bool plainKeys: !typing && !inPrototype
+    // Letters and arrows choose in a prototype's open menu or list.
+    readonly property bool choosing: review.mode === "use" && session.choosing
+    // The keys that step are the window's but in a field or a list; those that would be typed only
+    // while nothing else could want them.
+    readonly property bool stepKeys: !typing && !choosing && !review.busy
+    readonly property bool plainKeys: stepKeys && !inPrototype
     readonly property size opening: session.windowSize(Qt.size(1600, 980))
 
     function pageOf(item) {
@@ -30,30 +35,19 @@ ApplicationWindow {
         return item || null
     }
 
-    width: opening.width
-    height: opening.height
-    minimumWidth: Math.min(1100, opening.width)
-    minimumHeight: Math.min(700, opening.height)
+    // A check has nothing but the prototype in it (Stage.bare), where the app's window has it.
+    readonly property rect bare: review.appWindow(review.protoId)
+
+    width: session.checking ? bare.width : opening.width
+    height: session.checking ? bare.height : opening.height
+    minimumWidth: session.checking ? 0 : Math.min(1100, opening.width)
+    minimumHeight: session.checking ? 0 : Math.min(700, opening.height)
     visible: true
     color: Style.window
     title: qsTr("protoboard · %1 · round %2").arg(review.round.title || "").arg(review.round.round || 1)
 
-    palette {
-        window: Style.window
-        windowText: Style.text
-        base: Style.raised
-        text: Style.text
-        button: Style.raised
-        buttonText: Style.text
-        highlight: Style.accent
-        highlightedText: Style.window
-        toolTipBase: Style.raised
-        toolTipText: Style.text
-        placeholderText: Style.faint
-        mid: Style.line
-        dark: Style.faint
-        light: Style.hover
-    }
+    // No palette here, or the prototypes' controls would have it: they inherit the window's,
+    // and their popups take nothing nearer. The review's own parts set the colours they need.
 
     // The window stays until the reviewer says to end the review and it has written its answer
     // (Review.cancel()), which then ends the app. One closed while it writes its answer to a
@@ -85,6 +79,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         review.stage = stages.primary
+        session.hostOwnPopups(popups, popups.Overlay.overlay)
         if (session.checking)
             review.check()
     }
@@ -105,14 +100,14 @@ ApplicationWindow {
     Shortcut { sequence: "2"; enabled: win.plainKeys; onActivated: win.review.mode = "draw" }
     Shortcut { sequence: "3"; enabled: win.plainKeys; onActivated: win.review.mode = "pin" }
     Shortcut { sequence: "4"; enabled: win.plainKeys; onActivated: win.review.mode = "erase" }
-    Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.review.step(1) }
-    Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.review.step(-1) }
+    Shortcut { sequence: "PgDown"; enabled: win.stepKeys; onActivated: win.review.step(1) }
+    Shortcut { sequence: "PgUp"; enabled: win.stepKeys; onActivated: win.review.step(-1) }
     Shortcut { sequence: "Ctrl+PgDown"; onActivated: win.review.stepScenario(1) }
     Shortcut { sequence: "Ctrl+PgUp"; onActivated: win.review.stepScenario(-1) }
     Shortcut { sequence: "K"; enabled: win.plainKeys; onActivated: win.review.toggleKeep() }
     Shortcut { sequence: "C"; enabled: win.plainKeys; onActivated: win.review.toggleCompare() }
-    Shortcut { sequence: "Shift+PgDown"; enabled: !win.typing; onActivated: win.review.stepCompare(1) }
-    Shortcut { sequence: "Shift+PgUp"; enabled: !win.typing; onActivated: win.review.stepCompare(-1) }
+    Shortcut { sequence: "Shift+PgDown"; enabled: win.stepKeys; onActivated: win.review.stepCompare(1) }
+    Shortcut { sequence: "Shift+PgUp"; enabled: win.stepKeys; onActivated: win.review.stepCompare(-1) }
     Shortcut { sequence: "D"; enabled: win.plainKeys; onActivated: win.review.togglePanel() }
     Shortcut { sequence: "Ctrl+0"; onActivated: win.review.zoom = 0 }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.review.zoom = 1 }
@@ -122,14 +117,16 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: help.open() }
     Shortcut {
         sequence: "Esc"
-        enabled: !help.visible && !win.review.leaving
+        enabled: !help.visible && !win.review.leaving && !win.review.busy
         onActivated: {
-            if (!win.plainKeys) {
+            if (win.session.escapePopup())
+                return
+            // Not to the content item: up to Qt 6.8 that is a focus scope, and gives the keyboard
+            // right back to the field.
+            if (!win.plainKeys)
                 keys.forceActiveFocus()
-            } else {
-                win.review.hideNote()
-                win.review.mode = "use"
-            }
+            else
+                win.review.stepBack()
         }
     }
 
@@ -165,6 +162,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.margins: 14
                     spacing: 10
+                    visible: !win.session.checking
 
                     ScenarioBar {
                         Layout.fillWidth: true
@@ -203,6 +201,7 @@ ApplicationWindow {
                     spacing: 1
 
                     ToolPalette {
+                        visible: !win.session.checking
                         Layout.alignment: Qt.AlignTop
                         Layout.leftMargin: 14
                         Layout.topMargin: 4
@@ -218,7 +217,7 @@ ApplicationWindow {
 
                 DataPanel {
                     Layout.fillWidth: true
-                    visible: win.review.panelOpen
+                    visible: win.review.panelOpen && !win.session.checking
                     room: win.height * 0.4
                     review: win.review
                 }
@@ -230,7 +229,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.margins: 14
                     Layout.topMargin: 0
-                    visible: message.length > 0
+                    visible: message.length > 0 && !win.session.checking
                     implicitHeight: problemText.implicitHeight + 20
                     radius: Style.smallRadius
                     color: Style.raised
@@ -262,6 +261,7 @@ ApplicationWindow {
             }
 
             ReviewSheet {
+                visible: !win.session.checking
                 Layout.preferredWidth: 440
                 Layout.fillHeight: true
                 review: win.review
@@ -269,7 +269,7 @@ ApplicationWindow {
         }
     }
 
-    ShortcutsHelp { id: help }
+    ShortcutsHelp { id: help; room: win.height }
     EndDialog { review: win.review }
 
     Popup {
@@ -287,6 +287,16 @@ ApplicationWindow {
             text: win.review.busyText
             color: Style.text
             font.pixelSize: Style.font
+        }
+    }
+
+    // The review's own open popups, over all.
+    Item {
+        anchors.fill: parent
+        z: 1
+        Item {
+            id: popups
+            readonly property bool live: true
         }
     }
 }

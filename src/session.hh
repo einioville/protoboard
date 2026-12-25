@@ -1,10 +1,12 @@
 #pragma once
 
+#include "popups.hh"
 #include "scenariodata.hh"
 #include "uistate.hh"
 
 #include <QDir>
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QLockFile>
 #include <QObject>
@@ -59,6 +61,8 @@ class Session : public QObject {
     Q_PROPERTY(QObject *web READ web CONSTANT)
     // Bumped whenever what sources() or sourceErrors() return changes.
     Q_PROPERTY(int sourcesRev READ sourcesRev NOTIFY sourcesChanged)
+    // Whether the keyboard is in a prototype's open menu or list (Popups::choosing()).
+    Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
 
 public:
     // `sources`: the host's adapters, already checked by open(). `web`: see there; its `error`,
@@ -76,6 +80,7 @@ public:
     QStringList notRestored() const { return m_notRestored; }
     int sourcesRev() const { return m_sourcesRev; }
     QObject *web() const { return m_web; }
+    bool choosing() const { return m_popups.choosing(); }
 
     // A file of the round, given relative to its folder, as a URL QML can load.
     Q_INVOKABLE QUrl url(const QString &relative) const;
@@ -84,9 +89,11 @@ public:
     // captures/<name>.json, and a picture of it without any note, in captures/<name>.png.
     // Reads the state of `prototype` at once, for a note on the view `view` (an image name).
     // Returns the capture's name, or "" when there is nowhere to keep it; one that did not
-    // load (null) has an empty state. The state is written by keepCapture(), apart, since a stroke waits for this; the
-    // picture is the stage's to save, at picturePath().
+    // load (null) has an empty state. Its picture comes a frame later, with setPicture().
+    // Both are only held until keepCapture(), since writing them would hold up the stroke
+    // that began the note, and are written once they are there and it was called.
     Q_INVOKABLE QString capture(QObject *prototype, const QString &view);
+    Q_INVOKABLE void setPicture(const QString &capture, const QImage &picture);
     Q_INVOKABLE void keepCapture();
     // The state of a web page, as JSON text: it comes a moment after capture(), which had none
     // for it, and maybe after keepCapture().
@@ -122,10 +129,21 @@ public:
     // Where a check's render of one view goes: check/<name>.png.
     Q_INVOKABLE QString checkPath(const QString &name) const;
     // Writes check.json from `views` (each {prototype, scenario, image, error}), with what was
-    // warned of in each, prints a line per view, and exits the app: 0 when round.json was good
-    // and every view is without error, 1 otherwise. A warning alone does not fail a check: the
-    // host's own components may have some.
+    // warned of in each, prints a line per view, and exits the app: 0 when round.json was good,
+    // down to its keys, and every view is without error, 1 otherwise. A warning alone does not
+    // fail a check: the host's own components may have some.
     Q_INVOKABLE void finishCheck(const QVariantList &views);
+
+    // Shows the popups of `prototype` in `layer` from now on, instead of in the window's
+    // `overlay` (Popups::host()).
+    Q_INVOKABLE void hostPopups(QQuickItem *prototype, QQuickItem *holder, QQuickItem *layer, QQuickItem *overlay) {
+        m_popups.host(prototype, holder, layer, overlay);
+    }
+    // The same for the review's own, and the overlay to the canvas of `layer`.
+    Q_INVOKABLE void hostOwnPopups(QQuickItem *layer, QQuickItem *overlay) { m_popups.hostOwn(layer, overlay); }
+    Q_INVOKABLE void seatOverlay(QQuickItem *layer) { m_popups.seat(layer); }
+    // Esc for the prototype with the keyboard, if it has a popup open; whether it took it.
+    Q_INVOKABLE bool escapePopup() { return m_popups.escape(); }
 
     // Collects what the engine warns of from here on, for a check to say which view it came from.
     void watch(QQmlEngine *engine);
@@ -169,6 +187,7 @@ public:
 signals:
     void sourcesChanged();
     void notRestoredChanged();
+    void choosingChanged();
 
 private:
     // "" when written, else why not.
@@ -196,6 +215,8 @@ private:
     QDir m_dir;
     QVariantMap m_round;
     QString m_error;
+    // What a check finds wrong in a round.json that opens all the same: a misspelled key.
+    QStringList m_mistakes;
     QVariantMap m_draft;
     QString m_draftNotice;
     std::unique_ptr<QLockFile> m_lock;
@@ -203,7 +224,16 @@ private:
     bool m_checking = false;
     QObject *m_web;
     UiState m_state;
-    QPair<QString, QJsonObject> m_captured;  // the capture not yet written, by name
+    // What of a capture is not written yet, by its name.
+    struct Capture {
+        QJsonObject state;
+        QImage picture;
+        bool kept = false;
+    };
+    void writeCaptures();
+    void writeState(const QString &capture, const QJsonObject &state) const;
+    QHash<QString, Capture> m_captured;
+    Popups m_popups;
 
     QStringList m_notRestored;
     QVariantList m_answers;

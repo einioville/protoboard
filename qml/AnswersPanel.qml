@@ -124,9 +124,11 @@ ColumnLayout {
                                     hoverEnabled: true
                                     focusPolicy: Qt.NoFocus
                                     onClicked: panel.review.show(modelData, panel.review.scenarioId)
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("See it in %1").arg(proto.label || modelData)
-                                    ToolTip.delay: 400
+                                    Tip {
+                                        visible: where.hovered
+                                        text: qsTr("See it in %1").arg(where.proto.label || where.modelData)
+                                        delay: 400
+                                    }
 
                                     background: Rectangle {
                                         radius: Style.smallRadius
@@ -158,7 +160,7 @@ ColumnLayout {
                         mipmap: true
 
                         HoverHandler { id: over }
-                        ToolTip {
+                        Tip {
                             visible: over.hovered
                             delay: 200
                             padding: 6
