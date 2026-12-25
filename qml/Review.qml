@@ -76,6 +76,15 @@ QtObject {
         }
         return values
     }
+    // How the scenario's web pages are shown and answered: the round's `web`, with the
+    // scenario's own over it. What each has of `responses` counts by source.
+    readonly property var look: {
+        const own = (scenarios.find(s => s.id === (scenarioId === customId ? custom.from : scenarioId)) || {}).web || {}
+        const whole = round.web || {}
+        return Object.assign({}, whole, own, { responses: Object.assign({}, whole.responses || {}, own.responses || {}) })
+    }
+    // Whether prototype `proto` is a web page.
+    function isPage(proto) { return proto.url !== undefined || /\.html?([?#].*)?$/i.test(proto.file || "") }
     // Changes with whatever the stage shows other data for, "<scenario>|<the round's scenario>".
     readonly property string dataKey: scenarioId + "|" + (scenarioId === customId ? custom.from : scenarioId)
 
@@ -131,6 +140,7 @@ QtObject {
     // `least` ms after the switch, or after `least` + `longest` ms, whichever comes first.
     // A heuristic: a view that never stops moving waits the longest, and content that
     // comes after a quiet pause needs its prototype's `settle`.
+    // A web page is waited for until it has loaded, and settles from then on.
     readonly property QtObject settle: QtObject {
         id: settle
 
@@ -158,16 +168,33 @@ QtObject {
             }
         }
 
+        // A page that has loaded has been drawn, and its last frames may be it.
+        readonly property Connections load: Connections {
+            target: review.stage
+            enabled: settle.then !== null
+            function onLoadingChanged() {
+                if (!review.stage.loading) {
+                    settle.drawn = true
+                    settle.wait()
+                }
+            }
+        }
+
         function start(fn, longestMs, leastMs) {
             then = fn
             drawn = false
             least.interval = Math.max(1, leastMs || 0)
             longest.interval = longestMs + (leastMs || 0)
+            wait()
+        }
+        function wait() {
             least.restart()
             longest.restart()
             quiet.restart()
         }
         function done() {
+            if (review.stage.loading)
+                return
             quiet.stop()
             least.stop()
             longest.stop()
@@ -350,7 +377,7 @@ QtObject {
         if (key !== viewKey)
             select(view[0], view[1])
         store.show(key, n)
-        session.restoreCapture(stage.element, pictured)
+        stage.restoreCapture(pictured)
     }
     // Takes back the last change to the notes, or makes it again, and shows where it was.
     // `typing`: the note's field keeps the keyboard.
@@ -380,7 +407,7 @@ QtObject {
     }
     // The reviewer uses the prototype while a note is on show: it goes on from that state.
     function useNote() {
-        session.resumeCapture()
+        stage.resumeCapture()
         hideNote()
     }
 
@@ -442,11 +469,11 @@ QtObject {
                     return
                 }
                 session.keepCapture()
-                stage.snapshot(session.picturePath(capture), ok => {
+                stage.readPage(capture, () => stage.snapshot(session.picturePath(capture), ok => {
                     if (ok)
                         store.setCapture(k, capture)
                     picture()
-                })
+                }))
             }
             const parts = k.split("|")
             // One on the reviewer's own scenario, with the data it was made on, too.

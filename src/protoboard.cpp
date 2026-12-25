@@ -29,7 +29,7 @@ bool open(QQmlApplicationEngine &engine, const QString &dir) {
     return open(engine, dir, {});
 }
 
-bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources) {
+bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources, QObject *web) {
     static const QRegularExpression namePattern(QStringLiteral("\\A[a-z][a-z0-9-]*\\z"));
     QSet<QString> names;
     for (SourceAdapter *source : sources) {
@@ -73,7 +73,7 @@ bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceA
     const bool checking = QCoreApplication::arguments().contains(QStringLiteral("--protoboard-check"));
     // Feeds the sources the first scenario's data before the window, and so any
     // prototype, is created.
-    auto *session = new Session(dir, checking, sources, &engine);
+    auto *session = new Session(dir, checking, sources, web, &engine);
     // The agent is the one who can mend its round, so it hears of it at once: a window would
     // only tell the reviewer, and keep the agent waiting until it is closed.
     if (!session->error().isEmpty()) {

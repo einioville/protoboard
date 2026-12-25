@@ -1,8 +1,8 @@
 # protoboard
 
-A review board for UI prototypes in Qt Quick apps, made for working with a coding agent.
-The agent writes several prototypes of one UI element; protoboard shows them **live, inside
-your own app**, and you keep the ones worth pursuing, draw on them, pin numbered notes and
+A review board for UI prototypes in Qt Quick apps and web apps, made for working with a coding
+agent. The agent writes several prototypes of one UI element; protoboard shows them **live, inside
+your own app** (or, for the web, as pages with your app's own components), and you keep the ones worth pursuing, draw on them, pin numbered notes and
 comment. Your answer goes back to the agent as files, and it makes another round or builds
 the one you chose.
 
@@ -11,7 +11,7 @@ the one you chose.
 ## How a round goes
 
 1. You ask the agent to design or change part of the UI.
-2. It writes a **round**: a `round.json` and one QML file per prototype, plus the element as
+2. It writes a **round**: a `round.json` and one QML or HTML file per prototype, plus the element as
    it is today when there is one, and the **scenarios** to show them in (typical, empty,
    long text, error…) with fake data for each: plain values, generated time series, or
    named data from a library shared by every round.
@@ -58,7 +58,51 @@ it once:
 
 The skill reads the project's own notes for how to build and start the app, so put a few
 lines in the project's `CLAUDE.md` (or a project skill): the build command, the launch command,
-where rounds go (a gitignored folder), and how to fake the app's data.
+where rounds go (a gitignored folder), and how to fake the app's data. For a web project that is
+[the program and the dev server's command](#web-projects).
+
+## Web projects
+
+A web project needs no Qt code: the program `protoboard-web` is the host. Prototypes are HTML files
+in the round folder, or addresses of your app, and any framework will do.
+
+![The review window with two web pages side by side as on an iPhone, their data under them](docs/review-window-web.png)
+
+Build it once. It needs Qt 6.8 or newer with **Qt WebEngine**, which the Qt installer lists under
+*Extensions*, and *Qt WebSockets*:
+
+```bash
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit> && cmake --build build
+build/web/protoboard-web --protoboard example/web/round
+```
+
+Then tell it about your project in `<project>/.protoboard/web.json`:
+
+```json
+{
+    "server": "http://localhost:5173",
+    "scripts": ["respond.js"],
+    "sources": { "car": { "kind": "record", "url": "/api/car" } }
+}
+```
+
+- `server` is your dev server. A round's files are loaded through it, so an `A.html` whose script is
+  `./A.tsx` imports your own components, styles and aliases, built the way your app is. Leave it out
+  for a project without a build step: its files are then served as they are.
+- `sources` are the requests a round answers with fake data: the page calls `fetch("/api/car")` as
+  always and gets what the scenario says, or its error, or an answer that never comes. No page
+  needs any code for it, and your backend need not run.
+
+**As on an iPhone.** A round says what the page is on: the screen's size, its safe areas (what
+`env(safe-area-inset-top)` gives), touch, dark mode, pixel density and the home screen. The mouse is
+then a finger, and the clock, the island and the home indicator are drawn where they would be.
+Scenarios may differ in it, so dark mode is one more scenario. The engine is still **Chromium, not
+Safari**: layout, data and flow are what you review here; before you ship, look at what depends on
+WebKit (its form controls, `backdrop-filter`, scrolling, the keyboard) on a phone.
+
+All of it is in [formats.md](skills/protoboard/formats.md#web-pages). An app that is a Qt host too,
+with web pages among its prototypes, sets `PROTOBOARD_WEB`, links `Protoboard::Web` and calls
+`protoboard::web::initialize()` and `open()` ([web.hh](src/web.hh)) in place of `protoboard::open()`.
 
 ## Adding protoboard to an app
 
@@ -152,7 +196,8 @@ sources in the project's `CLAUDE.md` so the agent knows them.
 [example/](example/) is a complete host with rounds to try: `round` feeds a tile through
 its properties; `graph-round` and `peak-round` show two elements reading one singleton,
 `PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`;
-`scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit):
+`scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit); `web/` is a
+small web app with a round of its own, for `protoboard-web`:
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit>   # builds the example when top-level

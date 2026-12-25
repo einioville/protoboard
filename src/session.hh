@@ -55,12 +55,15 @@ class Session : public QObject {
     // What the capture last restored had on show that could not be brought back, or has not and
     // is still there, by path; empty while all is as it was.
     Q_PROPERTY(QStringList notRestored READ notRestored NOTIFY notRestoredChanged)
+    // What shows web pages (WebProject), null when the host shows none.
+    Q_PROPERTY(QObject *web READ web CONSTANT)
     // Bumped whenever what sources() or sourceErrors() return changes.
     Q_PROPERTY(int sourcesRev READ sourcesRev NOTIFY sourcesChanged)
 
 public:
-    // `sources`: the host's adapters, already checked by open().
-    Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *parent = nullptr);
+    // `sources`: the host's adapters, already checked by open(). `web`: see there; its `error`,
+    // when it has one, is why the round cannot be opened.
+    Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *web, QObject *parent = nullptr);
 
     QString roundDir() const { return m_dir.absolutePath(); }
     QVariantMap round() const { return m_round; }
@@ -72,6 +75,7 @@ public:
     QVariantList answers() const { return m_answers; }
     QStringList notRestored() const { return m_notRestored; }
     int sourcesRev() const { return m_sourcesRev; }
+    QObject *web() const { return m_web; }
 
     // A file of the round, given relative to its folder, as a URL QML can load.
     Q_INVOKABLE QUrl url(const QString &relative) const;
@@ -84,6 +88,11 @@ public:
     // picture is the stage's to save, at picturePath().
     Q_INVOKABLE QString capture(QObject *prototype, const QString &view);
     Q_INVOKABLE void keepCapture();
+    // The state of a web page, as JSON text: it comes a moment after capture(), which had none
+    // for it, and maybe after keepCapture().
+    Q_INVOKABLE void setCaptured(const QString &capture, const QString &state);
+    // That state again, for the page to restore; "" when it is not there.
+    Q_INVOKABLE QString capturedState(const QString &capture) const;
     Q_INVOKABLE QString picturePath(const QString &capture) const;
     Q_INVOKABLE QUrl pictureUrl(const QString &capture) const;
     // Whether the capture is on disk, whole.
@@ -94,6 +103,8 @@ public:
     // The state last restored once more, for the reviewer to go on from: what moved since on
     // its own is back. Then it is left alone. Nothing when none was restored.
     Q_INVOKABLE void resumeCapture();
+    // What of a restored web page is not as it was (notRestored).
+    Q_INVOKABLE void setNotRestored(const QStringList &paths);
     // Writes feedback/<name>.png: the capture's picture with one note on it (`note` as JSON
     // text, for its strokes), at the canvas size. Returns "" when written, else why not.
     Q_INVOKABLE QString writeNote(const QString &name, const QString &capture, const QString &note, const QSize &canvas) const;
@@ -118,6 +129,8 @@ public:
 
     // Collects what the engine warns of from here on, for a check to say which view it came from.
     void watch(QQmlEngine *engine);
+    // The same for what a web page's console says, of the scenario on show.
+    Q_INVOKABLE void warn(const QString &prototype, const QString &line);
     // The view a check shows from here on: what a warning is of when its object does not say.
     Q_INVOKABLE void showing(const QString &prototype, const QString &scenario);
 
@@ -174,7 +187,6 @@ private:
     QString lock(const char *file, const QString &busy);
     void resolveSources(const QJsonObject &round);
     void resolveAnswers(const QJsonObject &round);
-    void setNotRestored(const QStringList &paths);
     // Empties every source and feeds those of the scenario on show.
     void feed();
     void apply(SourceAdapter *adapter, ResolvedSource *source);
@@ -189,6 +201,7 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     bool m_refused = false;  // another process has the round: write nothing
     bool m_checking = false;
+    QObject *m_web;
     UiState m_state;
     QPair<QString, QJsonObject> m_captured;  // the capture not yet written, by name
 

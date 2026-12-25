@@ -2,9 +2,9 @@
 
 What it is and how a host uses it: [README.md](README.md). The round, feedback and check
 formats: [skills/protoboard/formats.md](skills/protoboard/formats.md); change them together with
-`Store.feedback()`, `UiState`, `Review.check()` and `Session::finishCheck()`, which write them,
-`validate()` and `Session::resolveAnswers()`, which read `round.json`, and `ScenarioData`, which
-reads scenarios' `sources`. What *Another round* and *Build it* promise is said three times:
+`Store.feedback()`, `UiState`, `page.js` (a page's state), `Review.check()` and
+`Session::finishCheck()`, which write them, `validate()` and `Session::resolveAnswers()`, which read
+`round.json`, `WebProject`, which reads `web.json`, and `ScenarioData`, which reads scenarios' `sources`. What *Another round* and *Build it* promise is said three times:
 `SubmitPanel.qml`, the skill's step 5 and the README.
 
 ## Layout
@@ -17,6 +17,9 @@ src/session.{hh,cpp}     one round folder: reads round.json and the draft, write
 src/sourceadapter.{hh,cpp}  the host's side of a data source (SourceAdapter), and PropertySource
 src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data library, generators, errors
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
+src/web.{hh,cpp}         the host API for web pages, and src/webproject.{hh,cpp} a web project: web.json, its
+                         sources, its files served; both only in Protoboard::Web (PROTOBOARD_WEB)
+web/main.cpp             protoboard-web, the host of a project with no Qt app
 src/noteimage.{hh,cpp}   a note's image: a capture's picture with that note painted on it
 qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard (ShortcutsHelp.qml lists it); check mode's start
 qml/Review.qml           shared state: current prototype/scenario, the reviewer's own scenario, tool, zoom, making
@@ -28,10 +31,15 @@ qml/DataPanel.qml        under the stage: the scenario's values (a DataField eac
                          what its sources hold, and data saved for the next round
 qml/Stage.qml            one prototype in one scenario at canvas size; keeps each prototype built once shown;
                          zooms and moves it; takes captures and shows the picture of the note on show
+qml/WebPage.qml          a prototype that is a web page: loads it with the scenario's data, answers its requests,
+                         has it read and restore its state; over DevTools.qml, its DevTools connection
+qml/page.js              runs in every page first: `window.protoboard`, and the state of a page
+qml/DeviceMarks.qml      the clock, island and home indicator over a page's safe area
 qml/AnnotationLayer.qml  the marks of the note on show over a stage, in canvas pixels, and the pen
 skills/protoboard/       the Claude Code skill and formats.md; .claude-plugin/ makes the repo a plugin
 example/                 a minimal host and rounds, built when this is the top-level project; PowerHistory
-                         and its source show a singleton-backed element fed from .protoboard/data/
+                         and its source show a singleton-backed element fed from .protoboard/data/;
+                         web/ is a web project for protoboard-web
 ```
 
 ## Loop
@@ -43,6 +51,8 @@ window, the check mode renders every view: add `--protoboard-check` and
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi`, then look at `example/round/check/`;
 `example/graph-round` and `example/peak-round` exercise the data sources, `example/scene-round`
 the notes on a 3D scene that turns itself back.
+`build/web/protoboard-web --protoboard example/web/round` is the same for pages, when the kit has
+Qt WebEngine (`PROTOBOARD_WEB`, on by itself then); build without it too, since most hosts are.
 A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURCES`.
 
 On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen takes its GL from one).
@@ -53,8 +63,8 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
   `session` initial property, so the same files load from the compiled module or, with
   `PROTOBOARD_QML_DIR`, from disk, where an import of the module would bring in a second
   copy of every type under the same names.
-- **Never name an id after an `Item` property**: `palette` and `layer` shadowed Qt's own
-  (`QQuickItemLayer` ate `layer.polyline()`).
+- **Never name an id or a property after an `Item` property**: `palette` and `layer` shadowed Qt's own
+  (`QQuickItemLayer` ate `layer.polyline()`), and a property `top` keeps the file from loading.
 - **Typing does not bump `Store.rev`.** Views rebuild on `rev`, and a rebuilt note row would
   lose the field being typed in; text edits change the note in place and only save the draft.
   Keeping a prototype, or its overall note turning empty or not, bumps `protoRev` instead,
@@ -143,6 +153,17 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
 - **`protoboard-prototype:<id>` is the `objectName` of the item each prototype is in**: by it the
   session tells which prototype a warning is of (one shown earlier takes each scenario's data
   too, out of sight) and whether the keyboard is in one (`takesKeys()`).
+- **Only `WebPage.qml` and `DevTools.qml` import Qt WebEngine and WebSockets**, and `Stage` loads the first by
+  its file, never by its type: a type is resolved with the file that names it, and the window
+  would then not open in a host without them. `session.web` is null there, and a round with pages is refused.
+- **Everything a page sees of the review goes through its DevTools** (`WebPage`): the screen it is on,
+  the scripts before its own, answers to its requests. `emulate()` and the scripts come before `Page.navigate`, in
+  that order, since a page reads both as it starts.
+- **A page's state comes after the press** (`Stage.readPage()`): the page is another process. The capture
+  is named at once and written, then `Session::setCaptured()` puts the state into it, kept or not.
+- **A page is `loading` from the moment its data changes** (`WebPage.change()`), before it is told of it, or
+  a view would settle on the page of the scenario before. A page out of sight waits until it is shown.
+- **What a page says is heard only of its latest load** (`WebPage.run`): one that was left goes on talking.
 - **The review ends only through `Session`**: `open()` turns off quit-on-last-window-closed, so
   a closed window asks (`EndDialog`), then goes through `Review.cancel()` and still writes
   `feedback.json`. A submit whose `feedback.json` cannot be written stays open and says so; a

@@ -53,8 +53,12 @@ Item {
     readonly property string issues: [backdropError, setupError, currentSlot ? currentSlot.propertyError : ""]
         .filter(e => e.length > 0).join("\n")
     property Item currentSlot: null
-    // The root of the prototype on show, null when it did not load.
+    // The root of the prototype on show, null when it did not load, or is a web page.
     readonly property Item element: currentSlot ? currentSlot.item : null
+    // The web page on show (a WebPage), null when it is QML.
+    readonly property Item page: currentSlot ? currentSlot.page : null
+    // Whether it is still on its way; QML is there at once.
+    readonly property bool loading: page !== null && page.loading
 
     // The capture last taken: {name, result, kept}, `result` its picture once it is grabbed.
     // It is shown from memory and written once `kept`, after the stroke that began with it,
@@ -68,6 +72,7 @@ Item {
         const shot = { name: review.session.capture(element, view), result: null, kept: false }
         if (shot.name === "")
             return ""
+        readPage(shot.name)
         taken = shot
         takenUrl = ""
         // Zoomed in, as sharp as the prototype it covers, within some 8 million pixels.
@@ -80,6 +85,30 @@ Item {
                 savePicture(shot)
         }, Qt.size(Math.round(canvasWidth * sharp), Math.round(canvasHeight * sharp)))
         return shot.name
+    }
+    // Has the page on show say what state it is in, for the capture `name`, then calls `then`;
+    // at once when the prototype is QML, whose state the capture has.
+    function readPage(name, then) {
+        if (page)
+            page.capture(state => {
+                review.session.setCaptured(name, state)
+                if (then)
+                    then()
+            })
+        else if (then)
+            then()
+    }
+    // Puts the prototype back into the state of the capture `name`.
+    function restoreCapture(name) {
+        review.session.restoreCapture(element, page ? "" : name)
+        if (page)
+            page.restore(review.session.capturedState(name), missing => review.session.setNotRestored(missing))
+    }
+    // That state once more, for the reviewer to go on from.
+    function resumeCapture() {
+        review.session.resumeCapture()
+        if (page)
+            page.again()
     }
     function keepCapture() {
         if (!taken || taken.kept)
@@ -136,7 +165,7 @@ Item {
         for (let i = 0; i < slots.count; ++i) {
             const slot = slots.itemAt(i)
             if (slot && slot.modelData.id === id)
-                errors.push(slot.error, slot.propertyError)
+                errors.push(slot.error, slot.propertyError, slot.page ? slot.page.fault : "")
         }
         return errors.filter(e => e.length > 0).join("\n")
     }
@@ -209,7 +238,8 @@ Item {
                     readonly property string file: (stage.review.scenarios.find(s => s.id === modelData.split("|")[1]) || {}).setup || ""
                     property string error: ""
 
-                    active: file.length > 0
+                    // A script is for the web pages, which run it themselves.
+                    active: file.length > 0 && !/\.m?js$/.test(file)
                     source: active ? stage.review.session.url(file) : ""
                     onStatusChanged: error = status === Loader.Error
                         ? qsTr("The setup %1 did not load: %2").arg(file).arg(stage.loadError(source))
@@ -227,6 +257,9 @@ Item {
                     required property var modelData
                     readonly property bool current: modelData.id === stage.protoId
                     readonly property Item item: loader.item
+                    readonly property bool isPage: stage.review.isPage(modelData)
+                    readonly property Item page: pageLoader.item
+                    readonly property string fault: page ? page.fault : error
                     property bool built: current
                     property string error: ""
                     // Which of the scenario's `properties` the prototype has no property for.
@@ -301,7 +334,7 @@ Item {
                     Loader {
                         id: loader
                         anchors.fill: parent
-                        active: slot.built
+                        active: slot.built && !slot.isPage
                         source: loader.active && !slot.typeName ? stage.review.session.url(slot.modelData.file) : ""
                         sourceComponent: slot.typeComponent
                         onStatusChanged: {
@@ -318,6 +351,23 @@ Item {
                         }
                     }
 
+                    // By its file, since it imports Qt WebEngine: a host without it never loads it.
+                    Loader {
+                        id: pageLoader
+
+                        readonly property bool wanted: slot.built && slot.isPage
+
+                        anchors.fill: parent
+                        onWantedChanged: open()
+                        Component.onCompleted: open()
+                        function open() {
+                            if (wanted && status === Loader.Null)
+                                setSource("WebPage.qml", { review: stage.review, proto: slot.modelData })
+                        }
+                        onStatusChanged: if (status === Loader.Error) slot.error = stage.loadError(source)
+                        onLoaded: item.shown = Qt.binding(() => slot.current && stage.visible)
+                    }
+
                     Binding {
                         target: loader.item
                         property: "scenario"
@@ -328,14 +378,22 @@ Item {
                     Text {
                         anchors.fill: parent
                         anchors.margins: 16
-                        visible: slot.error.length > 0
-                        text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file || slot.typeName).arg(slot.error)
+                        visible: slot.fault.length > 0
+                        text: qsTr("%1 did not load:\n\n%2").arg(slot.modelData.file || slot.modelData.url || slot.typeName).arg(slot.fault)
                         color: Style.danger
                         font.pixelSize: Style.font
                         font.family: "monospace"
                         wrapMode: Text.Wrap
                     }
                 }
+            }
+
+            // What the phone draws over a page.
+            DeviceMarks {
+                anchors.fill: parent
+                visible: stage.review.isPage(stage.proto)
+                safeArea: stage.review.look.safeArea || ({})
+                dark: stage.review.look.colorScheme === "dark"
             }
         }
 

@@ -12,13 +12,23 @@ ApplicationWindow {
 
     required property var session
     readonly property Review review: Review { session: win.session; window: win; keysInPrototype: win.inPrototype }
-    readonly property bool typing: activeFocusItem !== null && ("cursorPosition" in activeFocusItem)
+    // The web page with the keyboard in it, null when none has it. It gets the window's keys only
+    // while a field of its own has it.
+    readonly property Item focusedPage: pageOf(activeFocusItem)
+    readonly property bool typing: focusedPage !== null ? focusedPage.pageTyping
+                                                        : activeFocusItem !== null && ("cursorPosition" in activeFocusItem)
     // A part of the prototype that is no text field but takes keys has the keyboard: a list with
     // type-ahead, a keypad.
-    readonly property bool inPrototype: !typing && session.takesKeys(activeFocusItem)
+    readonly property bool inPrototype: !typing && focusedPage === null && session.takesKeys(activeFocusItem)
     // Keys that would be typed are the window's only while nothing else could want them.
     readonly property bool plainKeys: !typing && !inPrototype
     readonly property size opening: session.windowSize(Qt.size(1600, 980))
+
+    function pageOf(item) {
+        while (item && !("pageTyping" in item))
+            item = item.parent
+        return item || null
+    }
 
     width: opening.width
     height: opening.height

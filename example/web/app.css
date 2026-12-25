@@ -1,0 +1,17 @@
+:root {
+    color-scheme: light dark;
+    --page: #f2f2f7; --card: #ffffff; --text: #111114; --dim: #6b6b73; --line: #e2e2e8;
+    --good: #1f9d55; --low: #d9480f;
+    font: 17px/1.35 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root { --page: #000000; --card: #1c1c1e; --text: #f5f5f7; --dim: #9a9aa2; --line: #2c2c2e; --good: #3ddc84; --low: #ff922b; }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; min-height: 100dvh; background: var(--page); color: var(--text);
+       padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px); }
+h1 { font-size: 32px; margin: 0 0 16px; }
+.card { background: var(--card); border-radius: 18px; padding: 18px; }
+car-card { display: block; }
+.dim { color: var(--dim); }
+button { font: inherit; font-weight: 600; min-height: 48px; border: 0; border-radius: 14px; background: var(--text); color: var(--page); }

@@ -1,12 +1,12 @@
 ---
 name: protoboard
-description: Prototype a UI element as several live variants and have the user review them in protoboard's window (keep, draw on, pin and comment each), then iterate or build the chosen one. Use when the user wants to design, prototype, redesign or change how part of a Qt Quick app's UI looks or behaves.
+description: Prototype a UI element as several live variants and have the user review them in protoboard's window (keep, draw on, pin and comment each), then iterate or build the chosen one. Use when the user wants to design, prototype, redesign or change how part of a Qt Quick app's or a web app's UI (for iPhone or desktop) looks or behaves.
 ---
 
 # Prototype rounds with protoboard
 
 The user reviews UI as **rounds**: you write several prototypes of one element, protoboard
-shows them live in the app's own engine, the user keeps, draws on, pins and comments, and
+shows them live in the app's own engine (a web app's in a browser engine), the user keeps, draws on, pins and comments, and
 their answer comes back as files. Formats are in [formats.md](formats.md); read it before
 writing your first round.
 
@@ -18,14 +18,24 @@ data sources, and what to do after a build. Follow them over the defaults here. 
 app has no protoboard yet, the integration takes a few lines: [../../README.md](../../README.md),
 *Adding protoboard to an app*. Offer it, then continue.
 
+**A web project** has no host of its own: `<app>` in the commands below is `protoboard-web`, built once
+from protoboard's checkout ([../../README.md](../../README.md), *Web projects*). Its sources and dev
+server are in the project's `.protoboard/web.json`; without one, write it with the user's word on the
+dev server's command, and give each API request the element makes a source. Start the dev server
+in the background before a check or a review, if it is not running.
+
 Done when you know the build command, the launch command, the rounds folder, and the data
-sources the host declares (the adapters its `main.cpp` passes to `protoboard::open()`).
+sources the host declares (the adapters its `main.cpp` passes to `protoboard::open()`, or
+`web.json`'s `sources`).
 
 ## 1. Know the element
 
 Read the element's code and every place it is used. Write down:
 
-- the **canvas**: its size where it lives (in a layout, compute it), and what it sits on;
+- the **canvas**: its size where it lives (in a layout, compute it), and what it sits on. For a web
+  page, the screen it is made for and what `web` says of it: [formats.md](formats.md#web) has the
+  iPhones. When the project does not say which phone, or whether it runs in Safari or from the home
+  screen, ask;
 - the **data** it shows and where that comes from (properties, singletons, models). For
   data from singletons or models, find the **source** the host declares for each. When
   one is missing, add its adapter to the host once, in C++ (README: *Feeding the app's
@@ -42,7 +52,8 @@ One folder per round: `<rounds>/<element-slug>/round-<n>/`, so earlier feedback 
 
 - **Current.** When the element exists, the first prototype is the element as the app uses
   it (`"baseline": true`), built from the real component, not a copy, so it shows what
-  changes. `"type": "<Module>.<Component>"` loads it straight from the app's module.
+  changes. `"type": "<Module>.<Component>"` loads it straight from the app's module; for the web,
+  `"url": "/path"` is the app's own page, and an HTML file that imports the component shows it alone.
 - **Prototypes.** Each one makes a different design choice (layout, emphasis, density,
   interaction), not a tweak of another. Three to five in a first round; two or three when
   the brief is narrow; in later rounds, variations on what was kept. Name each by its
@@ -58,6 +69,13 @@ One folder per round: `<rounds>/<element-slug>/round-<n>/`, so earlier feedback 
   shows.
 - **Files.** A prototype is plain QML importing the app's modules. New parts go in the
   round folder beside it, named in PascalCase, and are used by name.
+- **Web files.** A prototype is an HTML file, with what it loads beside it, built on the app's own
+  components, styles and tokens, in the app's framework when there is a dev server (`A.html` that
+  loads `./A.tsx`). It asks for its data as the app does and `sources` answer, so write nothing fake into it.
+  Its scenarios are also the request that fails, the one still loading (`responses`) and dark mode
+  (`colorScheme`). For a phone: `viewport-fit=cover`, `env(safe-area-inset-*)`, targets of 44 px or
+  more, and nothing that needs hovering. When a tab or a page matters to a note, keep it in the address or give it to
+  `protoboard.state()`, so opening the note brings it back. [formats.md](formats.md#web-pages) has all of it.
 - **Ranges.** Beside your scenarios the window has the user's own, Custom, where they try other
   values of a scenario's `properties` and records. Give each number with sensible ends a range ([formats.md](formats.md#ranges)), so it
   is a slider.
@@ -114,7 +132,8 @@ carries meaning the text leaves out (what is circled, where an arrow points), an
 with no text is a note too. Coordinates are canvas pixels on that image. It shows the
 prototype in the state the note was made on, which may differ from note to note; when that
 state matters and the image does not tell it (a camera's angle, a scroll position), look it up
-in the note's `state` file. Notes under the scenario `custom` are on data the user made: that of
+in the note's `state` file. A web page's lists its elements with their boxes: find what a pin's `at` is
+on there. Notes under the scenario `custom` are on data the user made: that of
 the scenario it is `from`, with the `adjusted` values in it.
 
 - `another-round`: write the next round (step 2) with `round` + 1. The window told the user

@@ -125,6 +125,83 @@ void checkRanges(const QJsonObject &round, const Report &at) {
     }
 }
 
+// `web`, on the round or a scenario: how its pages are shown and answered.
+void checkWeb(const QJsonObject &of, const QString &where, const Report &at) {
+    const QJsonValue value = of.value(QStringLiteral("web"));
+    if (value.isUndefined()) {
+        return;
+    }
+    const QString place = where + QStringLiteral("/web");
+    if (!value.isObject()) {
+        at(place, QStringLiteral("expected an object"));
+        return;
+    }
+    const QJsonObject web = value.toObject();
+    for (auto it = web.begin(); it != web.end(); ++it) {
+        const QString key = it.key();
+        const QJsonValue v = it.value();
+        const QString here = place + QLatin1Char('/') + key;
+        if (key == QLatin1String("touch") || key == QLatin1String("standalone")) {
+            if (!v.isBool()) {
+                at(here, QStringLiteral("expected true or false"));
+            }
+        } else if (key == QLatin1String("userAgent")) {
+            if (!v.isString()) {
+                at(here, QStringLiteral("expected text"));
+            }
+        } else if (key == QLatin1String("pixelRatio")) {
+            if (!v.isDouble() || v.toDouble() < 1 || v.toDouble() > 4) {
+                at(here, QStringLiteral("expected a number from 1 to 4"));
+            }
+        } else if (key == QLatin1String("colorScheme")) {
+            if (v.toString() != QLatin1String("light") && v.toString() != QLatin1String("dark")) {
+                at(here, QStringLiteral("expected \"light\" or \"dark\""));
+            }
+        } else if (key == QLatin1String("safeArea")) {
+            static const QStringList sides{QStringLiteral("top"), QStringLiteral("right"), QStringLiteral("bottom"), QStringLiteral("left")};
+            const QJsonObject area = v.toObject();
+            bool good = v.isObject();
+            for (auto side = area.begin(); side != area.end(); ++side) {
+                good = good && sides.contains(side.key()) && side.value().isDouble() && side.value().toDouble() >= 0;
+            }
+            if (!good) {
+                at(here, QStringLiteral("expected pixels for any of top, right, bottom and left"));
+            }
+        } else if (key == QLatin1String("responses")) {
+            const QJsonObject responses = v.toObject();
+            if (!v.isObject()) {
+                at(here, QStringLiteral("expected an object of responses by source"));
+            }
+            for (auto entry = responses.begin(); entry != responses.end(); ++entry) {
+                const QJsonObject response = entry.value().toObject();
+                const QString there = here + QLatin1Char('/') + entry.key();
+                const QJsonValue status = response.value(QStringLiteral("status")), delay = response.value(QStringLiteral("delay")),
+                                 pending = response.value(QStringLiteral("pending"));
+                if (!entry.value().isObject()) {
+                    at(there, QStringLiteral("expected any of \"status\", \"body\", \"delay\" and \"pending\""));
+                }
+                for (const QString &name : response.keys()) {
+                    if (name != QLatin1String("status") && name != QLatin1String("body") && name != QLatin1String("delay")
+                        && name != QLatin1String("pending")) {
+                        at(there + QLatin1Char('/') + name, QStringLiteral("unknown; expected status, body, delay or pending"));
+                    }
+                }
+                if (!status.isUndefined() && (status.toInt() < 200 || status.toInt() > 599)) {
+                    at(there + QStringLiteral("/status"), QStringLiteral("expected an HTTP status from 200 to 599"));
+                }
+                if (!delay.isUndefined() && (!delay.isDouble() || delay.toDouble() < 0)) {
+                    at(there + QStringLiteral("/delay"), QStringLiteral("expected milliseconds"));
+                }
+                if (!pending.isUndefined() && !pending.isBool()) {
+                    at(there + QStringLiteral("/pending"), QStringLiteral("expected true or false"));
+                }
+            }
+        } else {
+            at(here, QStringLiteral("unknown; expected touch, safeArea, colorScheme, pixelRatio, standalone, userAgent or responses"));
+        }
+    }
+}
+
 // `answers`: what became of each note of the round before. The note as "<prototype>/<scenario>/<n>",
 // "<prototype>" for its overall note, or "roundNote"; whether it was there is resolveAnswers()'s.
 void checkAnswers(const QJsonObject &round, const Report &at) {
@@ -177,10 +254,12 @@ QStringList validate(const QJsonObject &round) {
     // \A and \z: PCRE's $ would also match before a final newline ("A\n").
     static const QRegularExpression idPattern(QStringLiteral("\\A[A-Za-z0-9]+([_-][A-Za-z0-9]+)*\\z"));
     static const QRegularExpression typePattern(QStringLiteral("\\A[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\.[A-Za-z_][A-Za-z0-9_]*\\z"));
+    static const QRegularExpression urlPattern(QStringLiteral("\\A(/|https?://)\\S*\\z"));
     QStringList errors;
     const Report at = [&](const QString &where, const QString &reason) {
         errors << QStringLiteral("round.json at %1: %2").arg(where, reason);
     };
+    checkWeb(round, QString(), at);
     // `settle`: the least time a view takes to settle, in milliseconds.
     const auto checkSettle = [&](const QJsonObject &obj, const QString &where) {
         const QJsonValue settle = obj.value(QStringLiteral("settle"));
@@ -221,17 +300,20 @@ QStringList validate(const QJsonObject &round) {
             const QString where = QStringLiteral("/prototypes/%1").arg(i);
             const bool hasFile = proto.contains(QStringLiteral("file"));
             const bool hasType = proto.contains(QStringLiteral("type"));
+            const bool hasUrl = proto.contains(QStringLiteral("url"));
             if (!list.at(i).isObject()) {
                 continue;
             }
             checkSettle(proto, where);
-            if (hasFile == hasType) {
-                at(where, hasFile ? QStringLiteral("expected \"file\" or \"type\", not both")
-                                  : QStringLiteral("expected a \"file\" or a \"type\""));
+            if (hasFile + hasType + hasUrl != 1) {
+                at(where, hasFile || hasType || hasUrl ? QStringLiteral("expected one of \"file\", \"type\" and \"url\", not several")
+                                                       : QStringLiteral("expected a \"file\", a \"type\" or a \"url\""));
             } else if (hasFile && proto.value(QStringLiteral("file")).toString().isEmpty()) {
                 at(where + QStringLiteral("/file"), QStringLiteral("expected a file of the round"));
             } else if (hasType && !typePattern.match(proto.value(QStringLiteral("type")).toString()).hasMatch()) {
                 at(where + QStringLiteral("/type"), QStringLiteral("expected \"<module URI>.<Type>\""));
+            } else if (hasUrl && !urlPattern.match(proto.value(QStringLiteral("url")).toString()).hasMatch()) {
+                at(where + QStringLiteral("/url"), QStringLiteral("expected a path from \"/\" on the dev server, or a whole http address"));
             }
         }
     }
@@ -257,10 +339,53 @@ QStringList validate(const QJsonObject &round) {
             if (scenario.contains(QStringLiteral("setup")) && scenario.value(QStringLiteral("setup")).toString().isEmpty()) {
                 at(QStringLiteral("/scenarios/%1/setup").arg(i), QStringLiteral("expected a file of the round"));
             }
+            checkWeb(scenario, QStringLiteral("/scenarios/%1").arg(i), at);
         }
     }
     checkRanges(round, at);
     checkAnswers(round, at);
+    return errors;
+}
+
+// Whether a prototype is a web page, as Review.isPage() has it.
+bool isPage(const QJsonObject &prototype) {
+    static const QRegularExpression html(QStringLiteral("\\.html?([?#].*)?\\z"), QRegularExpression::CaseInsensitiveOption);
+    return prototype.contains(QStringLiteral("url")) || html.match(prototype.value(QStringLiteral("file")).toString()).hasMatch();
+}
+
+// What of `round`'s web pages this host cannot show: any at all without `web`, and responses
+// for a source it does not have. One line per problem.
+QStringList pageProblems(const QJsonObject &round, bool web, const QList<SourceAdapter *> &sources) {
+    QStringList errors;
+    const QJsonArray prototypes = round.value(QStringLiteral("prototypes")).toArray();
+    for (qsizetype i = 0; !web && i < prototypes.size(); ++i) {
+        if (isPage(prototypes.at(i).toObject())) {
+            errors << QStringLiteral("round.json at /prototypes/%1: it is a web page, which this app does not show; open the round "
+                                     "with protoboard-web")
+                          .arg(i);
+        }
+    }
+    if (!web) {
+        return errors;
+    }
+    QStringList names;
+    for (const SourceAdapter *source : sources) {
+        names << source->name();
+    }
+    const auto check = [&](const QJsonObject &of, const QString &where) {
+        const QJsonObject responses = of.value(QStringLiteral("web")).toObject().value(QStringLiteral("responses")).toObject();
+        for (const QString &name : responses.keys()) {
+            if (!names.contains(name)) {
+                errors << QStringLiteral("round.json at %1/web/responses/%2: unknown source (declared: %3)")
+                              .arg(where, name, names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", ")));
+            }
+        }
+    };
+    check(round, QString());
+    const QJsonArray scenarios = round.value(QStringLiteral("scenarios")).toArray();
+    for (qsizetype i = 0; i < scenarios.size(); ++i) {
+        check(scenarios.at(i).toObject(), QStringLiteral("/scenarios/%1").arg(i));
+    }
     return errors;
 }
 
@@ -493,8 +618,8 @@ constexpr auto kWindowSize = "window/size";
 
 }  // namespace
 
-Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *parent)
-    : QObject(parent), m_dir(dir), m_checking(checking) {
+Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *web, QObject *parent)
+    : QObject(parent), m_dir(dir), m_checking(checking), m_web(web) {
     // The round's lock comes first, before anything is read or written: two windows on one
     // round would overwrite each other's draft and answer, and two checks each other's
     // renders and report, even one that only reports a broken round.json.
@@ -510,6 +635,12 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
     }
     if (m_error.isEmpty()) {
         m_error = validate(round).join(QLatin1Char('\n'));
+    }
+    if (m_error.isEmpty() && m_web) {
+        m_error = m_web->property("error").toString();
+    }
+    if (m_error.isEmpty()) {
+        m_error = pageProblems(round, m_web != nullptr, sources).join(QLatin1Char('\n'));
     }
     // A round that cannot be reviewed leaves what an earlier review wrote as it was.
     if (m_error.isEmpty()) {
@@ -611,6 +742,29 @@ QString Session::capture(QObject *prototype, const QString &view) {
     }
     m_captured = {name, UiState::capture(prototype)};
     return name;
+}
+
+void Session::setCaptured(const QString &capture, const QString &state) {
+    const QJsonObject object = QJsonDocument::fromJson(state.toUtf8()).object();
+    if (object.isEmpty()) {
+        return;
+    }
+    const bool kept = m_captured.first != capture;
+    if (kept && !QFile::exists(statePath(capture))) {
+        return;  // given up meanwhile
+    }
+    if (kept) {
+        keepCapture();
+    }
+    m_captured = {capture, object};
+    if (kept) {
+        keepCapture();
+    }
+}
+
+QString Session::capturedState(const QString &capture) const {
+    QFile file(statePath(capture));
+    return !capture.isEmpty() && file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
 void Session::keepCapture() {
@@ -930,18 +1084,25 @@ void Session::watch(QQmlEngine *engine) {
         for (const QQmlError &warning : warnings) {
             // A prototype built earlier takes each scenario's data too, out of sight.
             const QString prototype = prototypeOf(warning.object());
-            QStringList &list = m_warnings[prototype.isEmpty() ? m_showing : qMakePair(prototype, m_active)];
             const QString file = warning.url().isLocalFile() ? warning.url().toLocalFile() : warning.url().toString();
             const QString path = m_dir.relativeFilePath(file);
             const QString line = QStringLiteral("%1:%2: %3")
                                      .arg(warning.url().isLocalFile() && !path.startsWith(QLatin1String("..")) ? path : file)
                                      .arg(warning.line())
                                      .arg(warning.description());
-            if (!list.contains(line)) {
-                list << line;
-            }
+            warn(prototype, line);
         }
     });
+}
+
+void Session::warn(const QString &prototype, const QString &line) {
+    if (!m_checking) {
+        return;
+    }
+    QStringList &list = m_warnings[prototype.isEmpty() ? m_showing : qMakePair(prototype, m_active)];
+    if (!list.contains(line)) {
+        list << line;
+    }
 }
 
 void Session::showing(const QString &prototype, const QString &scenario) {

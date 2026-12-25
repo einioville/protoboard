@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, viewport-fit=cover">
+<title>Ring</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+    .ring { width: 220px; aspect-ratio: 1; margin: 24px auto; border-radius: 50%; display: grid; place-content: center; text-align: center;
+            background: radial-gradient(closest-side, var(--card) 86%, transparent 87%), conic-gradient(var(--ink) var(--share), var(--line) 0); }
+    .ring b { font-size: 52px; line-height: 1; }
+    .problem { text-align: center; padding: 64px 0; }
+    button { width: 100%; }
+</style>
+<h1>Car</h1>
+<main class="card" id="car"><p class="problem dim">Asking the car…</p></main>
+<script type="module">
+    import { fetchCar } from "/car.js"
+
+    const card = document.getElementById("car")
+    async function show() {
+        try {
+            const { vehicle, battery } = await fetchCar()
+            card.innerHTML = `<div class="name"></div><div class="ring"><b></b><span class="dim"></span></div><button></button>`
+            card.querySelector(".name").textContent = vehicle.display_name
+            const ring = card.querySelector(".ring")
+            ring.style.setProperty("--share", battery.percent + "%")
+            ring.style.setProperty("--ink", battery.percent < 15 ? "var(--low)" : "var(--good)")
+            ring.querySelector("b").textContent = battery.percent
+            ring.querySelector("span").textContent = battery.range_km + " km"
+            card.querySelector("button").textContent = battery.state === "charging" ? "Stop charging" : "Start charging"
+        } catch (error) {
+            card.innerHTML = `<p class="problem"></p><button>Try again</button>`
+            card.querySelector("p").textContent = error.message
+            card.querySelector("button").onclick = show
+        }
+    }
+    show()
+</script>
+</html>

@@ -107,7 +107,8 @@ RowLayout {
             Layout.fillWidth: true
             visible: row.shown && row.review.session.notRestored.length > 0
             text: qsTr("The picture is as it was, but the prototype behind it could not be put back whole (%1). Using it goes on from there.")
-                .arg(row.review.session.notRestored.map(path => path.replace(/^.*\//, "").replace(/^QQuick/, "").replace(/[#[].*$/, "")).join(", "))
+                .arg(row.review.session.notRestored.map(path => row.review.isPage(row.review.proto)
+                    ? path : path.replace(/^.*\//, "").replace(/^QQuick/, "").replace(/[#[].*$/, "")).join(", "))
             color: Style.warn
             font.pixelSize: Style.smallFont
             wrapMode: Text.Wrap

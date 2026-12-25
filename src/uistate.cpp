@@ -561,7 +561,11 @@ QByteArray UiState::toText(const QJsonObject &state) {
         return QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact).chopped(1).mid(1);
     };
     const QJsonObject objects = state.value(QStringLiteral("objects")).toObject();
-    QByteArray text = "{\"format\":" + line(state.value(QStringLiteral("format"))) + ",\"objects\":{";
+    QByteArray text = "{\"format\":" + line(state.value(QStringLiteral("format")));
+    if (const QJsonValue page = state.value(QStringLiteral("page")); !page.isUndefined()) {
+        text += ",\"page\":" + line(page);
+    }
+    text += ",\"objects\":{";
     const char *separator = "\n";
     for (auto it = objects.begin(); it != objects.end(); ++it) {
         text += separator + line(it.key()) + ':' + line(it.value());
