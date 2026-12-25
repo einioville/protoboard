@@ -5,7 +5,7 @@
     "plugins": [
         {
             "name": "protoboard",
-            "description": "Prototype UI elements of a Qt Quick app as live variants and review them in protoboard's window.",
+            "description": "Prototype UI elements of a Qt Quick or web app as live variants and review them in protoboard's window.",
             "source": "./",
             "category": "development"
         }

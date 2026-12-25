@@ -1,10 +1,10 @@
 {
     "name": "protoboard",
     "version": "0.1.0",
-    "description": "Prototype UI elements of a Qt Quick app as live variants and review them in protoboard's window: keep, draw, pin and comment, then iterate or build.",
+    "description": "Prototype UI elements of a Qt Quick or web app as live variants and review them in protoboard's window: keep, draw, pin and comment, then iterate or build.",
     "author": { "name": "einioville", "url": "https://github.com/einioville" },
     "homepage": "https://github.com/einioville/protoboard",
     "repository": "https://github.com/einioville/protoboard",
     "license": "MIT",
-    "keywords": ["qt", "qml", "qt-quick", "ui", "prototyping", "design-review"]
+    "keywords": ["qt", "qml", "qt-quick", "web", "ios", "ui", "prototyping", "design-review"]
 }

@@ -166,13 +166,14 @@ struct Channel {
 class Resolver {
 public:
     Resolver(const QDir &roundDir, const QStringList &libraries, qint64 anchorMs, const QString &kind,
-             QHash<QString, ScenarioData::ParsedFile> *files, QHash<QString, std::pair<QVariant, QString>> *entries)
+             QHash<QString, ScenarioData::ParsedFile> *files, QHash<QString, ScenarioData::Entry> *entries)
         : m_roundDir(roundDir), m_libraries(libraries), m_anchorMs(anchorMs), m_kind(kind), m_files(files),
           m_entries(entries) {}
 
     QString error;
     QString errorWhere;
     QString origin = QStringLiteral("inline");
+    QJsonObject record;  // ResolvedSource::record
     // The entry's key in the shared cache when the source is a `$use` without changes.
     QString entryKey;
 
@@ -196,6 +197,9 @@ public:
         }
         return finish(spec, loc, {});
     }
+
+    // The value of a record already resolved, given by its fields.
+    std::optional<QVariant> fromRecord(const QJsonObject &fields, const Loc &loc) { return recordValue(fields, loc); }
 
 private:
     bool fail(const Loc &loc, const QString &reason) {
@@ -353,7 +357,8 @@ private:
             if (const auto cached = m_entries->constFind(cacheKey); cached != m_entries->constEnd()) {
                 origin = QStringLiteral("library ") + name;
                 entryKey = cacheKey;
-                return cached->first;
+                record = cached->record;
+                return cached->value;
             }
         }
         Loc entryLoc;
@@ -388,7 +393,7 @@ private:
         }
         std::optional<QVariant> value = finish(entry.value(QStringLiteral("value")), entryLoc / QStringLiteral("value"), overrides);
         if (value && !changed) {
-            m_entries->insert(cacheKey, {*value, QString()});
+            m_entries->insert(cacheKey, {*value, QString(), record});
             entryKey = cacheKey;
         }
         return value;
@@ -403,16 +408,20 @@ private:
     // The payload for the declared kind, with a `$use`'s changes on top.
     std::optional<QVariant> finish(const QJsonValue &payload, const Loc &loc, const Overrides &overrides) {
         if (m_kind == QLatin1String("record")) {
-            std::optional<QVariant> record = recordValue(payload, loc);
-            if (!record || overrides.set.isUndefined()) {
-                return record;
+            std::optional<QVariant> value = recordValue(payload, loc);
+            if (!value) {
+                return {};
+            }
+            record = payload.toObject();
+            if (overrides.set.isUndefined()) {
+                return value;
             }
             const Loc setLoc = overrides.loc / QStringLiteral("set");
             if (!overrides.set.isObject()) {
                 fail(setLoc, QStringLiteral("expected an object, got %1").arg(jsonType(overrides.set)));
                 return {};
             }
-            QVariantMap merged = record->toMap();
+            QVariantMap merged = value->toMap();
             const std::optional<QVariant> set = recordValue(overrides.set, setLoc);
             if (!set) {
                 return {};
@@ -420,6 +429,7 @@ private:
             const QVariantMap fields = set->toMap();
             for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
                 merged.insert(it.key(), it.value());
+                record.insert(it.key(), overrides.set.toObject().value(it.key()));
             }
             return QVariant(merged);
         }
@@ -824,7 +834,7 @@ private:
     qint64 m_anchorMs;
     QString m_kind;
     QHash<QString, ScenarioData::ParsedFile> *m_files;
-    QHash<QString, std::pair<QVariant, QString>> *m_entries;
+    QHash<QString, ScenarioData::Entry> *m_entries;
 };
 
 QString summarize(const QString &kind, const QVariant &value) {
@@ -919,10 +929,11 @@ QList<ResolvedSource> ScenarioData::resolve(int index, const QJsonObject &scenar
         source.origin = resolver.origin;
         if (value) {
             source.value = *value;
+            source.record = resolver.record;
             if (resolver.entryKey.isEmpty()) {
                 source.summary = summarize(source.kind, *value);
             } else {
-                QString &summary = m_entries[resolver.entryKey].second;
+                QString &summary = m_entries[resolver.entryKey].summary;
                 if (summary.isEmpty()) {
                     summary = summarize(source.kind, *value);
                 }
@@ -934,6 +945,34 @@ QList<ResolvedSource> ScenarioData::resolve(int index, const QJsonObject &scenar
         result << source;
     }
     return result;
+}
+
+bool ScenarioData::adjust(ResolvedSource *source, const QJsonObject &changes) const {
+    if (source->record.isEmpty() || !source->value.isValid()) {
+        return false;
+    }
+    const Loc loc{QString(), source->where, m_roundDir};
+    const auto resolver = [&] { return Resolver(m_roundDir, m_libraries, m_anchorMs, source->kind, &m_files, &m_entries); };
+    QJsonObject record = source->record, adjusted;
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        if (!record.contains(it.key()) || record.value(it.key()) == it.value()) {
+            continue;
+        }
+        Resolver field = resolver();
+        if (!field.fromRecord({{it.key(), it.value()}}, loc)) {
+            qWarning("protoboard: %s: %s", qPrintable(field.errorWhere), qPrintable(field.error));
+            continue;
+        }
+        record.insert(it.key(), it.value());
+        adjusted.insert(it.key(), it.value());
+    }
+    if (adjusted == source->adjusted) {
+        return false;
+    }
+    source->adjusted = adjusted;
+    source->value = *resolver().fromRecord(record, loc);
+    source->summary = summarize(source->kind, source->value);
+    return true;
 }
 
 QStringList ScenarioData::libraryDirs(const QDir &roundDir) {

@@ -3,12 +3,19 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "Style.js" as Style
 
-// Everything said about the round, top to bottom: the agent's brief, the prototypes,
-// the notes on the one on the stage, and the way out.
+// Everything said about the round, top to bottom: the agent's brief, its answers to the notes
+// of the round before, the prototypes, the notes on the one on the stage, and the way out.
 Rectangle {
     id: sheet
 
     required property Review review
+
+    // The notes' share of a low window: what the rest leaves, with the prototypes as a list.
+    // When that is too little for Keep and the overall note, the prototypes are a row of
+    // letters instead.
+    readonly property real leftWithList: height - 2 * 18 - head.implicitHeight - (brief.visible ? brief.implicitHeight + 14 : 0)
+        - (answers.visible ? answers.implicitHeight + 14 : 0) - protoList.wanted - submit.implicitHeight - 6 * 14 - 3
+    readonly property bool compact: leftWithList < 240
 
     color: Style.panel
     // The scroll bars'.
@@ -22,6 +29,7 @@ Rectangle {
         spacing: 14
 
         RowLayout {
+            id: head
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
@@ -33,15 +41,18 @@ Rectangle {
             }
             Tag { text: qsTr("round %1").arg(sheet.review.round.round || 1) }
         }
-        Text {
+        Brief {
+            id: brief
             Layout.fillWidth: true
-            visible: text.length > 0
             text: sheet.review.round.brief || ""
-            color: Style.dim
-            font.pixelSize: Style.font
-            wrapMode: Text.Wrap
-            maximumLineCount: 4
-            elide: Text.ElideRight
+            room: sheet.height * 0.3
+        }
+
+        AnswersPanel {
+            id: answers
+            Layout.fillWidth: true
+            review: sheet.review
+            roomy: sheet.height >= 850
         }
 
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.line }
@@ -49,8 +60,12 @@ Rectangle {
         // The prototypes, scrolling past six, so the notes and the way out keep their room.
         ScrollView {
             id: protoList
+
+            readonly property real wanted: Math.min(sheet.review.prototypes.length, 6.5) * 46 - 2
+
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(protoColumn.implicitHeight, 6.5 * 46)
+            Layout.preferredHeight: wanted
+            visible: !sheet.compact
             contentWidth: availableWidth
             clip: true
 
@@ -71,6 +86,11 @@ Rectangle {
                 }
             }
         }
+        PrototypeStrip {
+            Layout.fillWidth: true
+            visible: sheet.compact
+            review: sheet.review
+        }
 
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.line }
 
@@ -83,6 +103,7 @@ Rectangle {
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.line }
 
         SubmitPanel {
+            id: submit
             Layout.fillWidth: true
             review: sheet.review
         }

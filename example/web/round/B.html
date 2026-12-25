@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, viewport-fit=cover">
+<title>Bar and trips</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+    .bar { height: 14px; border-radius: 7px; background: var(--line); overflow: hidden; margin: 12px 0 6px; }
+    .bar i { display: block; height: 100%; border-radius: 7px; }
+    .big { font-size: 40px; font-weight: 700; }
+    ul { list-style: none; margin: 16px 0 0; padding: 0 18px; }
+    ul:empty { display: none; }
+    li { display: flex; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid var(--line); }
+    li:last-child { border: 0; }
+    label { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
+    input[type=text] { font: inherit; width: 100%; padding: 12px; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: inherit; }
+</style>
+<h1>Car</h1>
+<section class="card" id="charge"><p class="dim">Asking the car…</p></section>
+<ul class="card" id="trips"></ul>
+<script type="module">
+    import { fetchCar, fetchTrips } from "/car.js"
+
+    const charge = document.getElementById("charge")
+    try {
+        const { vehicle, battery } = await fetchCar()
+        charge.innerHTML = `<div class="big"></div><div class="bar"><i></i></div><div class="dim"></div>
+            <label>Charge at night <input type="checkbox" id="night"></label><input type="text" id="find" placeholder="Find a trip">`
+        charge.querySelector(".big").textContent = battery.percent + " %"
+        charge.querySelector(".dim").textContent = vehicle.display_name + " · " + battery.range_km + " km"
+        charge.querySelector("i").style.cssText = `width: ${battery.percent}%; background: var(${battery.percent < 15 ? "--low" : "--good"})`
+    } catch (error) {
+        charge.innerHTML = `<p></p>`
+        charge.firstChild.textContent = error.message
+    }
+    const list = document.getElementById("trips")
+    for (const trip of await fetchTrips()) {
+        const row = list.appendChild(document.createElement("li"))
+        row.append(trip.to, Object.assign(document.createElement("span"), { className: "dim", textContent: trip.km + " km" }))
+    }
+</script>
+</html>

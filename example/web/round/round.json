@@ -1,0 +1,32 @@
+{
+    "format": "protoboard-round/1",
+    "title": "Car page",
+    "round": 1,
+    "brief": "The example web app's car page, as an app on an iPhone's home screen, and two ways to make the charge easier to read.",
+    "canvas": { "width": 402, "height": 874 },
+    "web": { "touch": true, "standalone": true, "pixelRatio": 3, "safeArea": { "top": 62, "bottom": 34 } },
+    "scenarios": [
+        { "id": "parked", "label": "Parked",
+          "sources": { "car": { "name": "Model 3", "battery": 72, "range": 412, "charging": false, "updated": { "$time": "-5m" } },
+                       "trips": [{"to": "Work", "km": 18}, {"to": "Home", "km": 18}, {"to": "Shop", "km": 4}, {"to": "Harbour", "km": 27}, {"to": "Airport", "km": 41}, {"to": "Home", "km": 41}, {"to": "Cottage", "km": 212}, {"to": "Home", "km": 212}, {"to": "Work", "km": 18}, {"to": "Swimming hall", "km": 7}, {"to": "Home", "km": 7}, {"to": "Library", "km": 3}] } },
+        { "id": "low", "label": "Low, dark", "description": "Nearly empty, with the phone in dark mode",
+          "web": { "colorScheme": "dark" },
+          "sources": { "car": { "name": "Model 3", "battery": 8, "range": 41, "charging": true, "updated": { "$time": "-1m" } },
+                       "trips": [] } },
+        { "id": "asleep", "label": "No answer", "description": "The car's server answers with an error",
+          "web": { "responses": { "car": { "status": 503 } } },
+          "sources": { "trips": [] } },
+        { "id": "loading", "label": "Loading", "description": "The answer never comes",
+          "web": { "responses": { "car": { "pending": true } } },
+          "sources": { "trips": [] } }
+    ],
+    "ranges": { "sources": { "car": { "battery": { "min": 0, "max": 100 }, "range": { "min": 0, "max": 600 } } } },
+    "prototypes": [
+        { "id": "current", "label": "Current", "baseline": true, "url": "/index.html",
+          "summary": "The app's own page: a number on a card." },
+        { "id": "A", "label": "Ring", "file": "A.html",
+          "summary": "The charge as a ring to read at a glance, with charging one tap away." },
+        { "id": "B", "label": "Bar and trips", "file": "B.html",
+          "summary": "A bar on top and the last trips under it, so the page is worth scrolling." }
+    ]
+}

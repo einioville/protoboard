@@ -7,18 +7,25 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QMetaProperty>
+#include <QQmlEngine>
+#include <QQmlError>
+#include <QQuickItem>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScreen>
 #include <QSet>
+#include <QSettings>
 #include <QTextStream>
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
 
 namespace protoboard {
 
@@ -34,6 +41,8 @@ constexpr auto kImageDir = "feedback";
 constexpr auto kCaptureDir = "captures";
 constexpr auto kCheckFile = "check.json";
 constexpr auto kCheckDir = "check";
+// The id of the reviewer's own scenario (Review.customId), which no scenario of a round has.
+constexpr auto kCustom = "custom";
 
 QJsonObject readJson(const QString &path, QString *error) {
     QFile file(path);
@@ -54,6 +63,190 @@ QJsonObject readJson(const QString &path, QString *error) {
     return doc.object();
 }
 
+using Report = std::function<void(const QString &where, const QString &reason)>;
+
+// `ranges`: the least and the most a number the reviewer adjusts may be, by property and by
+// source and field. Each names one some scenario gives, so a typo does not go unseen.
+void checkRanges(const QJsonObject &round, const Report &at) {
+    const QJsonValue value = round.value(QStringLiteral("ranges"));
+    if (value.isUndefined()) {
+        return;
+    }
+    if (!value.isObject()) {
+        at(QStringLiteral("/ranges"), QStringLiteral("expected an object of \"properties\" and \"sources\""));
+        return;
+    }
+    QSet<QString> properties, sources;
+    for (const QJsonValue &scenario : round.value(QStringLiteral("scenarios")).toArray()) {
+        for (const QString &name : scenario.toObject().value(QStringLiteral("properties")).toObject().keys()) {
+            properties.insert(name);
+        }
+        for (const QString &name : scenario.toObject().value(QStringLiteral("sources")).toObject().keys()) {
+            sources.insert(name);
+        }
+    }
+    const auto checkRange = [&](const QJsonValue &range, const QString &where) {
+        const QJsonObject obj = range.toObject();
+        const QJsonValue min = obj.value(QStringLiteral("min")), max = obj.value(QStringLiteral("max")),
+                         step = obj.value(QStringLiteral("step"));
+        if (!min.isDouble() || !max.isDouble() || min.toDouble() >= max.toDouble()) {
+            at(where, QStringLiteral("expected a \"min\" and a larger \"max\""));
+        } else if (!step.isUndefined() && (!step.isDouble() || step.toDouble() <= 0)) {
+            at(where + QStringLiteral("/step"), QStringLiteral("expected a number above zero"));
+        }
+    };
+    const QJsonObject ranges = value.toObject();
+    for (auto it = ranges.begin(); it != ranges.end(); ++it) {
+        const QString where = QStringLiteral("/ranges/") + it.key();
+        const bool isProperties = it.key() == QLatin1String("properties");
+        if (!isProperties && it.key() != QLatin1String("sources")) {
+            at(where, QStringLiteral("expected \"properties\" or \"sources\""));
+            continue;
+        }
+        if (!it.value().isObject()) {
+            at(where, QStringLiteral("expected an object of ranges by name"));
+            continue;
+        }
+        const QJsonObject named = it.value().toObject();
+        for (auto entry = named.begin(); entry != named.end(); ++entry) {
+            const QString place = where + QLatin1Char('/') + entry.key();
+            if (!(isProperties ? properties : sources).contains(entry.key())) {
+                at(place, isProperties ? QStringLiteral("no scenario gives this property")
+                                       : QStringLiteral("no scenario feeds this source"));
+            } else if (isProperties) {
+                checkRange(entry.value(), place);
+            } else if (!entry.value().isObject()) {
+                at(place, QStringLiteral("expected an object of ranges by field"));
+            } else {
+                const QJsonObject fields = entry.value().toObject();
+                for (auto field = fields.begin(); field != fields.end(); ++field) {
+                    checkRange(field.value(), place + QLatin1Char('/') + field.key());
+                }
+            }
+        }
+    }
+}
+
+// `web`, on the round or a scenario: how its pages are shown and answered.
+void checkWeb(const QJsonObject &of, const QString &where, const Report &at) {
+    const QJsonValue value = of.value(QStringLiteral("web"));
+    if (value.isUndefined()) {
+        return;
+    }
+    const QString place = where + QStringLiteral("/web");
+    if (!value.isObject()) {
+        at(place, QStringLiteral("expected an object"));
+        return;
+    }
+    const QJsonObject web = value.toObject();
+    for (auto it = web.begin(); it != web.end(); ++it) {
+        const QString key = it.key();
+        const QJsonValue v = it.value();
+        const QString here = place + QLatin1Char('/') + key;
+        if (key == QLatin1String("touch") || key == QLatin1String("standalone")) {
+            if (!v.isBool()) {
+                at(here, QStringLiteral("expected true or false"));
+            }
+        } else if (key == QLatin1String("userAgent")) {
+            if (!v.isString()) {
+                at(here, QStringLiteral("expected text"));
+            }
+        } else if (key == QLatin1String("pixelRatio")) {
+            if (!v.isDouble() || v.toDouble() < 1 || v.toDouble() > 4) {
+                at(here, QStringLiteral("expected a number from 1 to 4"));
+            }
+        } else if (key == QLatin1String("colorScheme")) {
+            if (v.toString() != QLatin1String("light") && v.toString() != QLatin1String("dark")) {
+                at(here, QStringLiteral("expected \"light\" or \"dark\""));
+            }
+        } else if (key == QLatin1String("safeArea")) {
+            static const QStringList sides{QStringLiteral("top"), QStringLiteral("right"), QStringLiteral("bottom"), QStringLiteral("left")};
+            const QJsonObject area = v.toObject();
+            bool good = v.isObject();
+            for (auto side = area.begin(); side != area.end(); ++side) {
+                good = good && sides.contains(side.key()) && side.value().isDouble() && side.value().toDouble() >= 0;
+            }
+            if (!good) {
+                at(here, QStringLiteral("expected pixels for any of top, right, bottom and left"));
+            }
+        } else if (key == QLatin1String("responses")) {
+            const QJsonObject responses = v.toObject();
+            if (!v.isObject()) {
+                at(here, QStringLiteral("expected an object of responses by source"));
+            }
+            for (auto entry = responses.begin(); entry != responses.end(); ++entry) {
+                const QJsonObject response = entry.value().toObject();
+                const QString there = here + QLatin1Char('/') + entry.key();
+                const QJsonValue status = response.value(QStringLiteral("status")), delay = response.value(QStringLiteral("delay")),
+                                 pending = response.value(QStringLiteral("pending"));
+                if (!entry.value().isObject()) {
+                    at(there, QStringLiteral("expected any of \"status\", \"body\", \"delay\" and \"pending\""));
+                }
+                for (const QString &name : response.keys()) {
+                    if (name != QLatin1String("status") && name != QLatin1String("body") && name != QLatin1String("delay")
+                        && name != QLatin1String("pending")) {
+                        at(there + QLatin1Char('/') + name, QStringLiteral("unknown; expected status, body, delay or pending"));
+                    }
+                }
+                if (!status.isUndefined() && (status.toInt() < 200 || status.toInt() > 599)) {
+                    at(there + QStringLiteral("/status"), QStringLiteral("expected an HTTP status from 200 to 599"));
+                }
+                if (!delay.isUndefined() && (!delay.isDouble() || delay.toDouble() < 0)) {
+                    at(there + QStringLiteral("/delay"), QStringLiteral("expected milliseconds"));
+                }
+                if (!pending.isUndefined() && !pending.isBool()) {
+                    at(there + QStringLiteral("/pending"), QStringLiteral("expected true or false"));
+                }
+            }
+        } else {
+            at(here, QStringLiteral("unknown; expected touch, safeArea, colorScheme, pixelRatio, standalone, userAgent or responses"));
+        }
+    }
+}
+
+// `answers`: what became of each note of the round before. The note as "<prototype>/<scenario>/<n>",
+// "<prototype>" for its overall note, or "roundNote"; whether it was there is resolveAnswers()'s.
+void checkAnswers(const QJsonObject &round, const Report &at) {
+    const QJsonValue value = round.value(QStringLiteral("answers"));
+    if (value.isUndefined()) {
+        return;
+    }
+    if (!value.isArray()) {
+        at(QStringLiteral("/answers"), QStringLiteral("expected an array of answers"));
+        return;
+    }
+    static const QRegularExpression notePattern(QStringLiteral("\\A[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+/[1-9][0-9]*)?\\z"));
+    QSet<QString> ids, answered;
+    for (const QJsonValue &prototype : round.value(QStringLiteral("prototypes")).toArray()) {
+        ids.insert(prototype.toObject().value(QStringLiteral("id")).toString());
+    }
+    const QJsonArray answers = value.toArray();
+    for (qsizetype i = 0; i < answers.size(); ++i) {
+        const QString where = QStringLiteral("/answers/%1").arg(i);
+        const QJsonObject answer = answers.at(i).toObject();
+        const QString note = answer.value(QStringLiteral("note")).toString();
+        if (!notePattern.match(note).hasMatch()) {
+            at(where + QStringLiteral("/note"),
+               QStringLiteral("expected a note of the round before: \"<prototype>/<scenario>/<n>\", \"<prototype>\" or \"roundNote\""));
+        } else if (answered.contains(note)) {
+            at(where + QStringLiteral("/note"), QStringLiteral("\"%1\" is answered twice").arg(note));
+        }
+        answered.insert(note);
+        if (answer.value(QStringLiteral("text")).toString().trimmed().isEmpty()) {
+            at(where + QStringLiteral("/text"), QStringLiteral("expected what became of the note"));
+        }
+        const QJsonValue in = answer.value(QStringLiteral("in"));
+        if (!in.isUndefined() && !in.isArray()) {
+            at(where + QStringLiteral("/in"), QStringLiteral("expected an array of prototype ids"));
+        }
+        for (const QJsonValue &id : in.toArray()) {
+            if (!ids.contains(id.toString())) {
+                at(where + QStringLiteral("/in"), QStringLiteral("this round has no prototype \"%1\"").arg(id.toString()));
+            }
+        }
+    }
+}
+
 // Why round.json cannot be reviewed, one line per problem; empty when it can. Ids name
 // files (feedback/<prototype>--<scenario>.png) and views ("<prototype>|<scenario>"), so
 // they are letters and digits with single "-" or "_" between them, and differ in more
@@ -63,10 +256,12 @@ QStringList validate(const QJsonObject &round) {
     // \A and \z: PCRE's $ would also match before a final newline ("A\n").
     static const QRegularExpression idPattern(QStringLiteral("\\A[A-Za-z0-9]+([_-][A-Za-z0-9]+)*\\z"));
     static const QRegularExpression typePattern(QStringLiteral("\\A[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\.[A-Za-z_][A-Za-z0-9_]*\\z"));
+    static const QRegularExpression urlPattern(QStringLiteral("\\A(/|https?://)\\S*\\z"));
     QStringList errors;
-    const auto at = [&](const QString &where, const QString &reason) {
+    const Report at = [&](const QString &where, const QString &reason) {
         errors << QStringLiteral("round.json at %1: %2").arg(where, reason);
     };
+    checkWeb(round, QString(), at);
     // `settle`: the least time a view takes to settle, in milliseconds.
     const auto checkSettle = [&](const QJsonObject &obj, const QString &where) {
         const QJsonValue settle = obj.value(QStringLiteral("settle"));
@@ -107,17 +302,20 @@ QStringList validate(const QJsonObject &round) {
             const QString where = QStringLiteral("/prototypes/%1").arg(i);
             const bool hasFile = proto.contains(QStringLiteral("file"));
             const bool hasType = proto.contains(QStringLiteral("type"));
+            const bool hasUrl = proto.contains(QStringLiteral("url"));
             if (!list.at(i).isObject()) {
                 continue;
             }
             checkSettle(proto, where);
-            if (hasFile == hasType) {
-                at(where, hasFile ? QStringLiteral("expected \"file\" or \"type\", not both")
-                                  : QStringLiteral("expected a \"file\" or a \"type\""));
+            if (hasFile + hasType + hasUrl != 1) {
+                at(where, hasFile || hasType || hasUrl ? QStringLiteral("expected one of \"file\", \"type\" and \"url\", not several")
+                                                       : QStringLiteral("expected a \"file\", a \"type\" or a \"url\""));
             } else if (hasFile && proto.value(QStringLiteral("file")).toString().isEmpty()) {
                 at(where + QStringLiteral("/file"), QStringLiteral("expected a file of the round"));
             } else if (hasType && !typePattern.match(proto.value(QStringLiteral("type")).toString()).hasMatch()) {
                 at(where + QStringLiteral("/type"), QStringLiteral("expected \"<module URI>.<Type>\""));
+            } else if (hasUrl && !urlPattern.match(proto.value(QStringLiteral("url")).toString()).hasMatch()) {
+                at(where + QStringLiteral("/url"), QStringLiteral("expected a path from \"/\" on the dev server, or a whole http address"));
             }
         }
     }
@@ -131,6 +329,10 @@ QStringList validate(const QJsonObject &round) {
         checkIds(list, QStringLiteral("scenarios"), &seen);
         for (qsizetype i = 0; i < list.size(); ++i) {
             const QJsonObject scenario = list.at(i).toObject();
+            if (scenario.value(QStringLiteral("id")).toString().toLower() == QLatin1String(kCustom)) {
+                at(QStringLiteral("/scenarios/%1/id").arg(i),
+                   QStringLiteral("\"custom\" is the reviewer's own scenario; give this one another id"));
+            }
             for (const QString &key : {QStringLiteral("data"), QStringLiteral("properties")}) {
                 if (scenario.contains(key) && !scenario.value(key).isObject()) {
                     at(QStringLiteral("/scenarios/%1/%2").arg(i).arg(key), QStringLiteral("expected an object"));
@@ -139,7 +341,52 @@ QStringList validate(const QJsonObject &round) {
             if (scenario.contains(QStringLiteral("setup")) && scenario.value(QStringLiteral("setup")).toString().isEmpty()) {
                 at(QStringLiteral("/scenarios/%1/setup").arg(i), QStringLiteral("expected a file of the round"));
             }
+            checkWeb(scenario, QStringLiteral("/scenarios/%1").arg(i), at);
         }
+    }
+    checkRanges(round, at);
+    checkAnswers(round, at);
+    return errors;
+}
+
+// Whether a prototype is a web page, as Review.isPage() has it.
+bool isPage(const QJsonObject &prototype) {
+    static const QRegularExpression html(QStringLiteral("\\.html?([?#].*)?\\z"), QRegularExpression::CaseInsensitiveOption);
+    return prototype.contains(QStringLiteral("url")) || html.match(prototype.value(QStringLiteral("file")).toString()).hasMatch();
+}
+
+// What of `round`'s web pages this host cannot show: any at all without `web`, and responses
+// for a source it does not have. One line per problem.
+QStringList pageProblems(const QJsonObject &round, bool web, const QList<SourceAdapter *> &sources) {
+    QStringList errors;
+    const QJsonArray prototypes = round.value(QStringLiteral("prototypes")).toArray();
+    for (qsizetype i = 0; !web && i < prototypes.size(); ++i) {
+        if (isPage(prototypes.at(i).toObject())) {
+            errors << QStringLiteral("round.json at /prototypes/%1: it is a web page, which this app does not show; open the round "
+                                     "with protoboard-web")
+                          .arg(i);
+        }
+    }
+    if (!web) {
+        return errors;
+    }
+    QStringList names;
+    for (const SourceAdapter *source : sources) {
+        names << source->name();
+    }
+    const auto check = [&](const QJsonObject &of, const QString &where) {
+        const QJsonObject responses = of.value(QStringLiteral("web")).toObject().value(QStringLiteral("responses")).toObject();
+        for (const QString &name : responses.keys()) {
+            if (!names.contains(name)) {
+                errors << QStringLiteral("round.json at %1/web/responses/%2: unknown source (declared: %3)")
+                              .arg(where, name, names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", ")));
+            }
+        }
+    };
+    check(round, QString());
+    const QJsonArray scenarios = round.value(QStringLiteral("scenarios")).toArray();
+    for (qsizetype i = 0; i < scenarios.size(); ++i) {
+        check(scenarios.at(i).toObject(), QStringLiteral("/scenarios/%1").arg(i));
     }
     return errors;
 }
@@ -152,15 +399,16 @@ QStringList mistakesIn(const QJsonObject &round) {
     using Keys = QList<QPair<QLatin1String, Type>>;
     static const Keys roundKeys{{QLatin1String("format"), Text}, {QLatin1String("title"), Text}, {QLatin1String("round"), Number},
                                 {QLatin1String("brief"), Text}, {QLatin1String("canvas"), Any}, {QLatin1String("settle"), Any},
-                                {QLatin1String("scenarios"), Any}, {QLatin1String("prototypes"), Any}};
+                                {QLatin1String("scenarios"), Any}, {QLatin1String("prototypes"), Any},
+                                {QLatin1String("ranges"), Any}, {QLatin1String("answers"), Any}, {QLatin1String("web"), Any}};
     static const Keys canvasKeys{{QLatin1String("width"), Size}, {QLatin1String("height"), Size},
                                  {QLatin1String("background"), Text}, {QLatin1String("backdrop"), Text},
                                  {QLatin1String("window"), Bool}};
     static const Keys scenarioKeys{{QLatin1String("id"), Text}, {QLatin1String("label"), Text}, {QLatin1String("description"), Text},
                                    {QLatin1String("sources"), Any}, {QLatin1String("properties"), Any},
-                                   {QLatin1String("data"), Any}, {QLatin1String("setup"), Text}};
+                                   {QLatin1String("data"), Any}, {QLatin1String("setup"), Text}, {QLatin1String("web"), Any}};
     static const Keys prototypeKeys{{QLatin1String("id"), Text}, {QLatin1String("label"), Text}, {QLatin1String("summary"), Text},
-                                    {QLatin1String("file"), Text}, {QLatin1String("type"), Text}, {QLatin1String("baseline"), Bool},
+                                    {QLatin1String("file"), Text}, {QLatin1String("type"), Text}, {QLatin1String("url"), Text}, {QLatin1String("baseline"), Bool},
                                     {QLatin1String("width"), Size}, {QLatin1String("height"), Size}, {QLatin1String("settle"), Any}};
     QStringList mistakes;
     const auto at = [&](const QString &where, const QString &reason) {
@@ -226,6 +474,33 @@ QString checkDraft(const QJsonObject &draft) {
         }
         return true;
     };
+    // Values the reviewer gave a scenario's data: {properties: {…}, sources: {<name>: {…}}}.
+    const auto isAdjusted = [](const QJsonValue &v) {
+        const QJsonValue properties = v.toObject().value(QStringLiteral("properties"));
+        const QJsonValue sources = v.toObject().value(QStringLiteral("sources"));
+        bool good = v.isObject() && (properties.isUndefined() || properties.isObject())
+            && (sources.isUndefined() || sources.isObject());
+        for (const QJsonValue &fields : sources.toObject()) {
+            good = good && fields.isObject();
+        }
+        return good;
+    };
+    if (const QJsonValue custom = draft.value(QStringLiteral("custom")); !custom.isUndefined()
+        && (!custom.toObject().value(QStringLiteral("from")).isString()
+            || !isAdjusted(custom.toObject().value(QStringLiteral("adjusted"))))) {
+        return QStringLiteral("its \"custom\" is not {from, adjusted}");
+    }
+    if (const QJsonValue saved = draft.value(QStringLiteral("scenarios")); !saved.isUndefined()) {
+        bool good = saved.isArray();
+        for (const QJsonValue &value : saved.toArray()) {
+            const QJsonObject scenario = value.toObject();
+            good = good && scenario.value(QStringLiteral("label")).isString()
+                && scenario.value(QStringLiteral("from")).isString() && isAdjusted(scenario.value(QStringLiteral("adjusted")));
+        }
+        if (!good) {
+            return QStringLiteral("its \"scenarios\" are not {label, from, adjusted} each");
+        }
+    }
     for (const char *key : {"protos", "views"}) {
         const QJsonValue v = draft.value(QLatin1String(key));
         if (!v.isUndefined() && !v.isObject()) {
@@ -263,7 +538,9 @@ QString checkDraft(const QJsonObject &draft) {
             const QJsonValue capture = note.value(QStringLiteral("capture"));
             bool good = value.isObject() && note.value(QStringLiteral("n")).isDouble()
                 && note.value(QStringLiteral("text")).isString() && colorGood
-                && (capture.isUndefined() || (capture.isString() && capturePattern.match(capture.toString()).hasMatch()));
+                && (capture.isUndefined() || (capture.isString() && capturePattern.match(capture.toString()).hasMatch()))
+                && (!it.key().endsWith(QLatin1String("|custom"))
+                    || (note.value(QStringLiteral("from")).isString() && isAdjusted(note.value(QStringLiteral("adjusted")))));
             if (good && kind == QLatin1String("pin")) {
                 good = note.value(QStringLiteral("x")).isDouble() && note.value(QStringLiteral("y")).isDouble();
             } else if (good && kind == QLatin1String("drawing")) {
@@ -285,8 +562,9 @@ QString checkDraft(const QJsonObject &draft) {
     return {};
 }
 
-// The views and prototypes `draft` has notes or a choice on that `round` no longer has:
-// view keys as "<prototype> / <scenario>", prototypes by id.
+// The views and prototypes `draft` has notes or a choice on, and the scenarios it saved data
+// for, that `round` no longer has: view keys as "<prototype> / <scenario>", prototypes by id,
+// saved data by its label.
 QStringList orphansOf(const QVariantMap &draft, const QJsonObject &round) {
     QSet<QString> protoIds, scenarioIds;
     for (const QJsonValue &p : round.value(QStringLiteral("prototypes")).toArray()) {
@@ -302,8 +580,14 @@ QStringList orphansOf(const QVariantMap &draft, const QJsonObject &round) {
     const QVariantMap views = draft.value(QStringLiteral("views")).toMap();
     for (auto it = views.cbegin(); it != views.cend(); ++it) {
         const QStringList parts = it.key().split(QLatin1Char('|'));
-        if (!it.value().toList().isEmpty()
-            && (parts.size() != 2 || !protoIds.contains(parts.at(0)) || !scenarioIds.contains(parts.at(1)))) {
+        const QVariantList notes = it.value().toList();
+        // A note on the reviewer's own scenario is of the one that started from.
+        const bool there = parts.value(1) == QLatin1String(kCustom)
+            ? std::all_of(notes.begin(), notes.end(), [&](const QVariant &note) {
+                  return scenarioIds.contains(note.toMap().value(QStringLiteral("from")).toString());
+              })
+            : scenarioIds.contains(parts.value(1));
+        if (!notes.isEmpty() && (parts.size() != 2 || !protoIds.contains(parts.at(0)) || !there)) {
             orphans << QString(it.key()).replace(QLatin1Char('|'), QStringLiteral(" / "));
         }
     }
@@ -313,6 +597,11 @@ QStringList orphansOf(const QVariantMap &draft, const QJsonObject &round) {
         if (!protoIds.contains(it.key())
             && (proto.value(QStringLiteral("selected")).toBool() || !proto.value(QStringLiteral("note")).toString().isEmpty())) {
             orphans << it.key();
+        }
+    }
+    for (const QVariant &saved : draft.value(QStringLiteral("scenarios")).toList()) {
+        if (!scenarioIds.contains(saved.toMap().value(QStringLiteral("from")).toString())) {
+            orphans << QStringLiteral("data saved as \"%1\"").arg(saved.toMap().value(QStringLiteral("label")).toString());
         }
     }
     return orphans;
@@ -334,10 +623,32 @@ QVariantMap withoutOrphans(QVariantMap draft, const QJsonObject &round) {
         for (const QString &scenario : std::as_const(scenarioIds)) {
             keys.insert(id + QLatin1Char('|') + scenario);
         }
+        keys.insert(id + QLatin1Char('|') + QLatin1String(kCustom));
     }
+    const auto gone = [&](const QVariant &made) {
+        return !scenarioIds.contains(made.toMap().value(QStringLiteral("from")).toString());
+    };
     QVariantMap views = draft.value(QStringLiteral("views")).toMap();
     for (auto it = views.begin(); it != views.end();) {
-        it = keys.contains(it.key()) ? std::next(it) : views.erase(it);
+        if (!keys.contains(it.key())) {
+            it = views.erase(it);
+            continue;
+        }
+        if (it.key().endsWith(QLatin1String("|custom"))) {
+            QVariantList notes = it.value().toList();
+            notes.removeIf(gone);
+            // Notes are numbered 1..n.
+            for (qsizetype i = 0; i < notes.size(); ++i) {
+                QVariantMap note = notes.at(i).toMap();
+                note.insert(QStringLiteral("n"), i + 1);
+                notes[i] = note;
+            }
+            it.value() = notes;
+        }
+        ++it;
+    }
+    if (gone(draft.value(QStringLiteral("custom")))) {
+        draft.remove(QStringLiteral("custom"));
     }
     draft.insert(QStringLiteral("views"), views);
     QVariantMap protos = draft.value(QStringLiteral("protos")).toMap();
@@ -345,13 +656,38 @@ QVariantMap withoutOrphans(QVariantMap draft, const QJsonObject &round) {
         it = protoIds.contains(it.key()) ? std::next(it) : protos.erase(it);
     }
     draft.insert(QStringLiteral("protos"), protos);
+    QVariantList saved = draft.value(QStringLiteral("scenarios")).toList();
+    saved.removeIf(gone);
+    draft.insert(QStringLiteral("scenarios"), saved);
     return draft;
 }
 
+// What the stage names the item each prototype is in (Stage.qml), with the prototype's id.
+constexpr auto kPrototypeName = "protoboard-prototype:";
+
+// The prototype on the stage `object` belongs to, by id; "" when it is in none.
+QString prototypeOf(const QObject *object) {
+    const QLatin1String prefix(kPrototypeName);
+    while (object) {
+        if (object->objectName().startsWith(prefix)) {
+            return object->objectName().mid(prefix.size());
+        }
+        const auto *item = qobject_cast<const QQuickItem *>(object);
+        object = item && item->parentItem() ? item->parentItem() : object->parent();
+    }
+    return {};
+}
+
+// The reviewer's own settings, the same whichever app the review runs in.
+QSettings settings() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("protoboard"), QStringLiteral("protoboard"));
+}
+constexpr auto kWindowSize = "window/size";
+
 }  // namespace
 
-Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *parent)
-    : QObject(parent), m_dir(dir), m_checking(checking) {
+Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *> &sources, QObject *web, QObject *parent)
+    : QObject(parent), m_dir(dir), m_checking(checking), m_web(web) {
     connect(&m_popups, &Popups::choosingChanged, this, &Session::choosingChanged);
     // The round's lock comes first, before anything is read or written: two windows on one
     // round would overwrite each other's draft and answer, and two checks each other's
@@ -368,6 +704,12 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
     }
     if (m_error.isEmpty()) {
         m_error = validate(round).join(QLatin1Char('\n'));
+    }
+    if (m_error.isEmpty() && m_web) {
+        m_error = m_web->property("error").toString();
+    }
+    if (m_error.isEmpty()) {
+        m_error = pageProblems(round, m_web != nullptr, sources).join(QLatin1Char('\n'));
     }
     if (m_error.isEmpty()) {
         m_mistakes = mistakesIn(round);
@@ -446,7 +788,9 @@ Session::Session(const QString &dir, bool checking, const QList<SourceAdapter *>
     }
     std::sort(m_adapters.begin(), m_adapters.end(),
               [](const auto &a, const auto &b) { return a->name() < b->name(); });
+    connect(&m_state, &UiState::restored, this, &Session::setNotRestored);
     if (m_error.isEmpty()) {
+        resolveAnswers(round);
         resolveSources(round);
         // The window shows the first scenario: its data is in place before any of it is built.
         const QJsonArray scenarios = round.value(QStringLiteral("scenarios")).toArray();
@@ -475,6 +819,34 @@ QString Session::capture(QObject *prototype, const QString &view) {
     return name;
 }
 
+// The state of a capture's file, over what was there of it.
+void Session::writeState(const QString &capture, const QJsonObject &state) const {
+    // Not writeFile(): that waits for the disk, for seconds when it is busy, with the reviewer
+    // drawing. No other capture has this name, so nothing is lost if it is cut short.
+    QFile file(statePath(capture));
+    if (!file.open(QIODevice::WriteOnly) || file.write(UiState::toText(state)) < 0) {
+        qWarning("protoboard: cannot write %s: %s", qPrintable(file.fileName()), qPrintable(file.errorString()));
+        file.remove();
+    }
+}
+
+void Session::setCaptured(const QString &capture, const QString &state) {
+    const QJsonObject object = QJsonDocument::fromJson(state.toUtf8()).object();
+    if (object.isEmpty()) {
+        return;
+    }
+    if (const auto it = m_captured.find(capture); it != m_captured.end() && !it->kept) {
+        it->state = object;
+    } else if (QFile::exists(statePath(capture))) {
+        writeState(capture, object);
+    }
+}
+
+QString Session::capturedState(const QString &capture) const {
+    QFile file(statePath(capture));
+    return !capture.isEmpty() && file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
 void Session::setPicture(const QString &capture, const QImage &picture) {
     if (const auto it = m_captured.find(capture); it != m_captured.end()) {
         it->picture = picture;
@@ -495,14 +867,8 @@ void Session::writeCaptures() {
             ++it;
             continue;
         }
-        // Not writeFile(): that waits for the disk, for seconds when it is busy, with the
-        // reviewer drawing. Neither file replaces one, so nothing is lost if it is cut short.
         if (!it->state.isEmpty()) {
-            QFile file(statePath(it.key()));
-            if (!file.open(QIODevice::WriteOnly) || file.write(UiState::toText(it->state)) < 0) {
-                qWarning("protoboard: cannot write %s: %s", qPrintable(file.fileName()), qPrintable(file.errorString()));
-                file.remove();
-            }
+            writeState(it.key(), it->state);
             it->state = {};
         }
         if (it->picture.isNull()) {
@@ -534,8 +900,16 @@ bool Session::hasCapture(const QString &capture) const {
     return QFile::exists(picturePath(capture)) && QFile::exists(statePath(capture));
 }
 
+void Session::setNotRestored(const QStringList &paths) {
+    if (paths != m_notRestored) {
+        m_notRestored = paths;
+        emit notRestoredChanged();
+    }
+}
+
 void Session::restoreCapture(QObject *prototype, const QString &capture) {
     m_state.forget();
+    setNotRestored({});
     if (capture.isEmpty()) {
         return;
     }
@@ -705,11 +1079,7 @@ QString Session::saveDraft(const QString &draft) {
 
 QString Session::finish(const QVariantMap &feedback, int exitCode) {
     QTextStream out(stdout);
-    if (!m_error.isEmpty()) {
-        // Nothing is written: the round is not this review's to answer.
-        out << "protoboard: the round could not be opened:\n" << m_error << Qt::endl;
-        exitCode = 1;
-    } else if (const QString failure = writeJson(kFeedbackFile, feedback); !failure.isEmpty()) {
+    if (const QString failure = writeJson(kFeedbackFile, feedback); !failure.isEmpty()) {
         out << "protoboard: could not write " << m_dir.absoluteFilePath(kFeedbackFile) << ": " << failure << Qt::endl;
         if (exitCode != 2) {
             return failure;
@@ -723,6 +1093,60 @@ QString Session::finish(const QVariantMap &feedback, int exitCode) {
     // Queued: the window may be in the middle of closing.
     QTimer::singleShot(0, qApp, [exitCode] { QCoreApplication::exit(exitCode); });
     return {};
+}
+
+bool Session::takesKeys(QObject *focused) const {
+    const auto *item = qobject_cast<QQuickItem *>(focused);
+    if (!item || prototypeOf(item).isEmpty()) {
+        return false;
+    }
+    // Of Qt's own items only a ComboBox (its type-ahead) and text fields, which the window sees
+    // for itself, take letters; of the host's C++ items any may.
+    const QMetaObject *type = item->metaObject();
+    while (QByteArrayView(type->className()).contains("_QML")) {
+        type = type->superClass();
+    }
+    if (item->inherits("QQuickComboBox") || !QByteArrayView(type->className()).startsWith("QQuick")) {
+        return true;
+    }
+    for (; item && !item->objectName().startsWith(QLatin1String(kPrototypeName)); item = item->parentItem()) {
+        for (const QObject *child : item->children()) {
+            if (child->inherits("QQuickKeysAttached")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void Session::refuse() {
+    if (m_checking) {
+        finishCheck({});
+        return;
+    }
+    // Nothing is written: the round is not this review's to answer.
+    QTextStream(stdout) << "protoboard: the round could not be opened:\n" << m_error << Qt::endl;
+    // For a host that starts its event loop all the same.
+    QTimer::singleShot(0, qApp, [] { QCoreApplication::exit(1); });
+}
+
+QSize Session::windowSize(const QSize &preferred) const {
+    if (m_checking) {
+        return preferred;
+    }
+    QSize size = settings().value(QLatin1String(kWindowSize)).toSize();
+    if (size.isEmpty()) {
+        size = preferred;
+    }
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    // The window's title bar takes room too, and is not in its size.
+    return screen ? size.boundedTo(screen->availableSize() - QSize(0, 40)) : size;
+}
+
+void Session::keepWindowSize(const QSize &size) const {
+    if (!m_checking) {
+        settings().setValue(QLatin1String(kWindowSize), size);
+    }
 }
 
 void Session::tidy(const QVariantMap &feedback) const {
@@ -752,13 +1176,55 @@ QString Session::checkPath(const QString &name) const {
     return m_dir.absoluteFilePath(QStringLiteral("%1/%2.png").arg(kCheckDir, name));
 }
 
-void Session::finishCheck(const QVariantList &views) {
+void Session::watch(QQmlEngine *engine) {
+    connect(engine, &QQmlEngine::warnings, this, [this](const QList<QQmlError> &warnings) {
+        for (const QQmlError &warning : warnings) {
+            // A prototype built earlier takes each scenario's data too, out of sight.
+            const QString prototype = prototypeOf(warning.object());
+            const QString file = warning.url().isLocalFile() ? warning.url().toLocalFile() : warning.url().toString();
+            const QString path = m_dir.relativeFilePath(file);
+            const QString line = QStringLiteral("%1:%2: %3")
+                                     .arg(warning.url().isLocalFile() && !path.startsWith(QLatin1String("..")) ? path : file)
+                                     .arg(warning.line())
+                                     .arg(warning.description());
+            warn(prototype, line);
+        }
+    });
+}
+
+void Session::warn(const QString &prototype, const QString &line) {
+    if (!m_checking) {
+        return;
+    }
+    QStringList &list = m_warnings[prototype.isEmpty() ? m_showing : qMakePair(prototype, m_active)];
+    if (!list.contains(line)) {
+        list << line;
+    }
+}
+
+void Session::showing(const QString &prototype, const QString &scenario) {
+    m_showing = {prototype, scenario};
+}
+
+void Session::finishCheck(const QVariantList &rendered) {
     QTextStream out(stdout);
     int failed = 0;
-    const QString roundError = m_error.isEmpty() ? m_mistakes.join(QLatin1Char('\n')) : m_error;
-    if (!roundError.isEmpty()) {
+    // What is wrong with the round itself, not with one view.
+    QStringList problems = m_mistakes;
+    if (!m_unknownAnswers.isEmpty()) {
+        problems << QStringLiteral("round.json at /answers: the round before has no note %1").arg(m_unknownAnswers.join(QStringLiteral(", ")));
+    }
+    const QString error = m_error.isEmpty() ? problems.join(QLatin1Char('\n')) : m_error;
+    QVariantList views;
+    for (const QVariant &entry : rendered) {
+        QVariantMap view = entry.toMap();
+        view.insert(QStringLiteral("warnings"),
+                    m_warnings.value({view.value(QStringLiteral("prototype")).toString(), view.value(QStringLiteral("scenario")).toString()}));
+        views << view;
+    }
+    if (!error.isEmpty()) {
         ++failed;
-        const QStringList lines = roundError.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QStringList lines = error.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         out << "protoboard check: FAILED " << lines.value(0) << Qt::endl;
         for (qsizetype i = 1; i < lines.size(); ++i) {
             out << "                         " << lines.at(i) << Qt::endl;
@@ -767,20 +1233,32 @@ void Session::finishCheck(const QVariantList &views) {
     for (const QVariant &entry : views) {
         const QVariantMap view = entry.toMap();
         const QString error = view.value(QStringLiteral("error")).toString();
+        const QStringList warnings = view.value(QStringLiteral("warnings")).toStringList();
         failed += error.isEmpty() ? 0 : 1;
-        out << "protoboard check: " << (error.isEmpty() ? "ok     " : "FAILED ")
+        out << "protoboard check: " << (!error.isEmpty() ? "FAILED " : warnings.isEmpty() ? "ok     " : "WARNED ")
             << view.value(QStringLiteral("prototype")).toString() << " / "
             << view.value(QStringLiteral("scenario")).toString() << "  ";
-        if (error.isEmpty()) {
-            out << view.value(QStringLiteral("image")).toString() << Qt::endl;
-            continue;
+        // A load error and each data error on a line of its own, then each warning.
+        QStringList lines = error.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        if (lines.isEmpty()) {
+            lines << view.value(QStringLiteral("image")).toString();
         }
-        // A load error and each data error on a line of its own.
-        const QStringList lines = error.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &warning : warnings) {
+            lines << QStringLiteral("warning: ") + warning;
+        }
         out << lines.value(0).simplified() << Qt::endl;
         for (qsizetype i = 1; i < lines.size(); ++i) {
             out << "                         " << lines.at(i).simplified() << Qt::endl;
         }
+    }
+    QStringList unanswered;
+    for (const QVariant &answer : std::as_const(m_answers)) {
+        if (!answer.toMap().value(QStringLiteral("answered")).toBool()) {
+            unanswered << answer.toMap().value(QStringLiteral("note")).toString();
+        }
+    }
+    if (!unanswered.isEmpty()) {
+        out << "protoboard check: no answer to " << unanswered.join(QStringLiteral(", ")) << " of the round before" << Qt::endl;
     }
     if (m_refused) {
         // Another check has the round: its check/ and check.json are left to it.
@@ -789,8 +1267,11 @@ void Session::finishCheck(const QVariantList &views) {
     }
     QVariantMap report{{QStringLiteral("format"), QStringLiteral("protoboard-check/1")},
                        {QStringLiteral("views"), views}};
-    if (!roundError.isEmpty()) {
-        report.insert(QStringLiteral("error"), roundError);
+    if (!error.isEmpty()) {
+        report.insert(QStringLiteral("error"), error);
+    }
+    if (!unanswered.isEmpty()) {
+        report.insert(QStringLiteral("unanswered"), unanswered);
     }
     if (const QString failure = writeJson(kCheckFile, report); !failure.isEmpty()) {
         out << "protoboard check: could not write " << m_dir.absoluteFilePath(kCheckFile) << ": " << failure << Qt::endl;
@@ -805,11 +1286,100 @@ void Session::resolveSources(const QJsonObject &round) {
     for (const auto &adapter : std::as_const(m_adapters)) {
         declared.insert(adapter->name(), SourceAdapter::kindName(adapter->kind()));
     }
-    const ScenarioData data(m_dir, ScenarioData::libraryDirs(m_dir), declared, ScenarioData::anchorNow());
+    m_data.emplace(m_dir, ScenarioData::libraryDirs(m_dir), declared, ScenarioData::anchorNow());
     const QJsonArray scenarios = round.value(QStringLiteral("scenarios")).toArray();
     for (qsizetype i = 0; i < scenarios.size(); ++i) {
         const QJsonObject scenario = scenarios.at(i).toObject();
-        m_fed.insert(scenario.value(QStringLiteral("id")).toString(), data.resolve(int(i), scenario));
+        m_fed.insert(scenario.value(QStringLiteral("id")).toString(), m_data->resolve(int(i), scenario));
+    }
+}
+
+void Session::customise(const QString &from, const QVariantMap &changes) {
+    const bool shown = m_activated && m_active == QLatin1String(kCustom);
+    const bool anew = from != m_customFrom;
+    QList<ResolvedSource> &sources = m_fed[QLatin1String(kCustom)];
+    if (anew) {
+        m_customFrom = from;
+        sources = m_fed.value(from);
+        for (ResolvedSource &source : sources) {
+            source.applyError.clear();
+        }
+    }
+    bool changed = anew;
+    for (ResolvedSource &source : sources) {
+        if (!m_data->adjust(&source, QJsonObject::fromVariantMap(changes.value(source.name).toMap()))) {
+            continue;
+        }
+        changed = true;
+        if (SourceAdapter *adapter = m_byName.value(source.name); adapter && shown && !anew) {
+            apply(adapter, &source);
+        }
+    }
+    if (shown && anew) {
+        feed();
+    }
+    if (changed) {
+        ++m_sourcesRev;
+        emit sourcesChanged();
+    }
+}
+
+// The notes of the round before come from its feedback.json, in the folder the skill keeps
+// it in; without that file, an answer shows with only what round.json says of it.
+void Session::resolveAnswers(const QJsonObject &round) {
+    const QJsonArray answers = round.value(QStringLiteral("answers")).toArray();
+    if (answers.isEmpty()) {
+        return;
+    }
+    const QDir before(m_dir.absoluteFilePath(QStringLiteral("../round-%1").arg(round.value(QStringLiteral("round")).toInt(1) - 1)));
+    const QJsonObject feedback = readJson(before.filePath(QString::fromLatin1(kFeedbackFile)), nullptr);
+    QStringList order;
+    QHash<QString, QVariantMap> notes;
+    const auto add = [&](const QString &note, const QString &label, const QJsonValue &said, const QString &image) {
+        order << note;
+        notes.insert(note, {{QStringLiteral("label"), label},
+                            {QStringLiteral("said"), said.toString()},
+                            {QStringLiteral("image"), image.isEmpty() ? QUrl() : QUrl::fromLocalFile(before.absoluteFilePath(image))}});
+    };
+    for (const QJsonValue &value : feedback.value(QStringLiteral("prototypes")).toArray()) {
+        const QJsonObject prototype = value.toObject();
+        const QString id = prototype.value(QStringLiteral("id")).toString();
+        const QString label = prototype.value(QStringLiteral("label")).toString(id);
+        if (const QJsonValue note = prototype.value(QStringLiteral("note")); !note.toString().isEmpty()) {
+            add(id, label, note, {});
+        }
+        for (const QJsonValue &view : prototype.value(QStringLiteral("views")).toArray()) {
+            const QString scenario = view.toObject().value(QStringLiteral("scenario")).toString();
+            for (const QJsonValue &note : view.toObject().value(QStringLiteral("notes")).toArray()) {
+                const QString n = QString::number(note.toObject().value(QStringLiteral("n")).toInt());
+                add(QStringLiteral("%1/%2/%3").arg(id, scenario, n), QStringLiteral("%1 · %2 · %3").arg(label, scenario, n),
+                    note.toObject().value(QStringLiteral("text")), note.toObject().value(QStringLiteral("image")).toString());
+            }
+        }
+    }
+    if (const QJsonValue note = feedback.value(QStringLiteral("roundNote")); !note.toString().isEmpty()) {
+        add(QStringLiteral("roundNote"), QStringLiteral("The whole round"), note, {});
+    }
+    const auto entry = [&](const QString &note, const QJsonObject &answer) {
+        QVariantMap result = notes.value(note, {{QStringLiteral("label"), note}, {QStringLiteral("said"), QString()},
+                                                {QStringLiteral("image"), QUrl()}});
+        result.insert(QStringLiteral("note"), note);
+        result.insert(QStringLiteral("answered"), !answer.isEmpty());
+        result.insert(QStringLiteral("text"), answer.value(QStringLiteral("text")).toString());
+        result.insert(QStringLiteral("in"), answer.value(QStringLiteral("in")).toArray().toVariantList());
+        m_answers << result;
+        order.removeOne(note);
+    };
+    for (const QJsonValue &answer : answers) {
+        const QString note = answer.toObject().value(QStringLiteral("note")).toString();
+        if (!feedback.isEmpty() && !notes.contains(note)) {
+            m_unknownAnswers << note;
+        }
+        entry(note, answer.toObject());
+    }
+    const QStringList unanswered = order;
+    for (const QString &note : unanswered) {
+        entry(note, {});
     }
 }
 
@@ -819,6 +1389,10 @@ void Session::showScenario(const QString &id) {
     }
     m_active = id;
     m_activated = true;
+    feed();
+}
+
+void Session::feed() {
     // A capture still being restored is of the scenario left.
     m_state.forget();
     // Every source starts empty, so one scenario's data never shows in the next.
@@ -827,7 +1401,7 @@ void Session::showScenario(const QString &id) {
             adapter->reset();
         }
     }
-    for (ResolvedSource &source : m_fed[id]) {
+    for (ResolvedSource &source : m_fed[m_active]) {
         if (SourceAdapter *adapter = m_byName.value(source.name); adapter && source.value.isValid()) {
             apply(adapter, &source);
         }
@@ -888,12 +1462,17 @@ QVariantList Session::sources(const QString &id) const {
     for (const ResolvedSource &source : m_fed.value(id)) {
         const SourceAdapter *adapter = m_byName.value(source.name);
         const bool pulled = adapter && adapter->pulled();
+        QVariantList fields;
+        for (auto it = source.record.begin(); it != source.record.end(); ++it) {
+            fields << QVariantMap{{QStringLiteral("name"), it.key()}, {QStringLiteral("value"), it.value().toVariant()}};
+        }
         result << QVariantMap{{QStringLiteral("name"), source.name},
                               {QStringLiteral("kind"), source.kind},
                               {QStringLiteral("pulled"), pulled},
                               {QStringLiteral("origin"), source.origin},
                               {QStringLiteral("summary"), source.summary},
-                              {QStringLiteral("error"), source.problem()}};
+                              {QStringLiteral("error"), source.problem()},
+                              {QStringLiteral("fields"), fields}};
     }
     return result;
 }

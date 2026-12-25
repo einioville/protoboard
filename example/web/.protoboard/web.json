@@ -1,0 +1,9 @@
+{
+    "format": "protoboard-web/1",
+    "root": "..",
+    "scripts": ["respond.js"],
+    "sources": {
+        "car": { "kind": "record", "url": "/api/car" },
+        "trips": { "kind": "list", "url": "/api/trips" }
+    }
+}

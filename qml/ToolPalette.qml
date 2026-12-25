@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "Style.js" as Style
 
 // The drawing tools, in a column down the stage's edge: use / draw / pin / erase, the
-// pens, the pen width and undo.
+// pens, the pen width, undo and redo.
 Rectangle {
     id: tools
 
@@ -33,6 +33,9 @@ Rectangle {
             IconButton {
                 required property var modelData
                 iconName: modelData.mode
+                // Dim while there is nothing it could erase from; the stage then says why.
+                iconColor: checked ? Style.window
+                         : modelData.mode === "erase" && !tools.review.store.shown ? Style.off : Style.text
                 tip: modelData.tip
                 checkable: true
                 checked: tools.review.mode === modelData.mode
@@ -56,10 +59,16 @@ Rectangle {
                 required property int index
                 required property string modelData
 
+                Layout.alignment: Qt.AlignHCenter
                 implicitWidth: 30
                 implicitHeight: 30
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true
+                Accessible.name: [qsTr("Red pen"), qsTr("Amber pen"), qsTr("Blue pen"), qsTr("White pen")][index]
+                Tip {
+                    visible: swatch.hovered
+                    text: swatch.Accessible.name
+                }
                 onClicked: {
                     tools.review.penIndex = index
                     if (tools.review.mode === "use" || tools.review.mode === "erase")
@@ -84,14 +93,16 @@ Rectangle {
         AbstractButton {
             id: widthButton
 
+            Layout.alignment: Qt.AlignHCenter
             implicitWidth: 30
             implicitHeight: 30
             focusPolicy: Qt.NoFocus
             hoverEnabled: true
             onClicked: tools.review.thick = !tools.review.thick
+            Accessible.name: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
             Tip {
                 visible: widthButton.hovered
-                text: tools.review.thick ? qsTr("Thick pen") : qsTr("Thin pen")
+                text: widthButton.Accessible.name
             }
 
             background: Rectangle {
@@ -116,9 +127,15 @@ Rectangle {
 
         IconButton {
             iconName: "undo"
-            tip: qsTr("Undo the last mark of the note on show (Ctrl+Z)")
-            enabled: !tools.review.busy && tools.review.store.shown !== null
-            onClicked: tools.review.undo()
+            tip: qsTr("Undo the last change to the notes (Ctrl+Z)")
+            enabled: !tools.review.busy && tools.review.store.canUndo
+            onClicked: tools.review.undo(false)
+        }
+        IconButton {
+            iconName: "redo"
+            tip: qsTr("Redo it (Ctrl+Shift+Z)")
+            enabled: !tools.review.busy && tools.review.store.canRedo
+            onClicked: tools.review.redo(false)
         }
     }
 }

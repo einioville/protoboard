@@ -8,11 +8,15 @@ var raised = "#1f232a"
 var hover = "#262b33"
 var line = "#2b3038"
 var text = "#e7e9ee"
-var dim = "#959cab"
-var faint = "#5f6673"
+// Both are text too: 4.5 : 1 or more on every background above, `hover` aside.
+var dim = "#a4abb9"
+var faint = "#878e9c"
+// What cannot be pressed now.
+var off = "#5f6673"
 var accent = "#7ea6ff"
 var keep = "#43d08f"
 var danger = "#ff6b6b"
+var warn = "#ffc23d"
 
 // Pens, in the order the palette shows them.
 var pens = ["#ff4f5e", "#ffc23d", "#35d0ff", "#ffffff"]

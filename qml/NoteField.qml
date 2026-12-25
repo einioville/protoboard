@@ -8,8 +8,9 @@ TextArea {
     id: field
 
     signal committed()
-    // Undo, with none of the typing left to undo: it is for what came before, the drawing.
-    signal undoPassed()
+    // Undo or redo pressed with none left in the field itself.
+    signal undoPast()
+    signal redoPast()
     // The field of the note on show.
     property bool marked: false
 
@@ -33,12 +34,14 @@ TextArea {
         field.focus = false
     }
     Keys.onEnterPressed: event => Keys.returnPressed(event)
-
     Keys.onPressed: event => {
-        if (event.matches(StandardKey.Undo) && !field.canUndo) {
-            event.accepted = true
-            field.undoPassed()
-        }
+        const redo = event.matches(StandardKey.Redo) || (event.key === Qt.Key_Y && event.modifiers === Qt.ControlModifier)
+        if (event.matches(StandardKey.Undo) && !field.canUndo)
+            field.undoPast()
+        else if (redo && !field.canRedo)
+            field.redoPast()
+        else
+            event.accepted = false
     }
 
     background: Rectangle {

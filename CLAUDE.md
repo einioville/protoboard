@@ -2,31 +2,46 @@
 
 What it is and how a host uses it: [README.md](README.md). The round, feedback and check
 formats: [skills/protoboard/formats.md](skills/protoboard/formats.md); change them together with
-`Store.feedback()`, `UiState`, `Review.check()` and `Session::finishCheck()`, which write them,
-and `ScenarioData`, which reads scenarios' `sources`.
+`Store.feedback()`, `UiState`, `page.js` (a page's state), `Review.check()` and
+`Session::finishCheck()`, which write them, `validate()` and `Session::resolveAnswers()`, which read
+`round.json`, `WebProject`, which reads `web.json`, and `ScenarioData`, which reads scenarios' `sources`. What *Another round* and *Build it* promise is said three times:
+`SubmitPanel.qml`, the skill's step 5 and the README.
 
 ## Layout
 
 ```
 src/protoboard.{hh,cpp}  the host API: roundDir(), open()
 src/session.{hh,cpp}     one round folder: reads round.json and the draft, writes feedback/check files, exits;
-                         feeds the host's data sources each scenario's data and answers their requests
+                         feeds the host's data sources each scenario's data, the reviewer's own scenario's
+                         too, and answers their requests; collects a check's warnings by view
 src/sourceadapter.{hh,cpp}  the host's side of a data source (SourceAdapter), and PropertySource
 src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data library, generators, errors
 src/convert.{hh,cpp}     a round's plain value as the type a property takes
 src/popups.{hh,cpp}      prototypes' popups moved from the window's overlay onto the stage
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
+src/web.{hh,cpp}         the host API for web pages, and src/webproject.{hh,cpp} a web project: web.json, its
+                         sources, its files served; both only in Protoboard::Web (PROTOBOARD_WEB)
+web/main.cpp             protoboard-web, the host of a project with no Qt app
 src/noteimage.{hh,cpp}   a note's image: a capture's picture with that note painted on it
-qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard; check mode's start
-qml/Review.qml           shared state: current prototype/scenario, tool, making and opening a note, submit, check
-qml/Store.qml            what the reviewer said: kept, notes per view (pins and drawings), the one on show, draft
-qml/SourcesButton.qml    the Data chip after the scenarios: what the scenario on show feeds the host
+qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard (ShortcutsHelp.qml lists it); check mode's start
+qml/Review.qml           shared state: current prototype/scenario, the reviewer's own scenario, tool, zoom, making
+                         and opening a note, submit, check
+qml/Store.qml            what the reviewer said: kept, notes per view (pins and drawings), the one on show, undo, draft
+qml/ReviewSheet.qml      the right side: Brief, AnswersPanel, the prototypes (PrototypeStrip when low), NotesPanel, SubmitPanel
+qml/ScenarioBar.qml      the scenarios (a ScenarioChip each), the reviewer's own apart from them, and DataButton
+qml/DataPanel.qml        under the stage: the scenario's values (a DataField each), to change in the reviewer's own,
+                         what its sources hold, and data saved for the next round
 qml/Stage.qml            one prototype in one scenario at canvas size; keeps each prototype built once shown;
-                         takes captures and shows the picture of the note on show
+                         zooms and moves it; takes captures and shows the picture of the note on show
+qml/WebPage.qml          a prototype that is a web page: loads it with the scenario's data, answers its requests,
+                         has it read and restore its state; over DevTools.qml, its DevTools connection
+qml/page.js              runs in every page first: `window.protoboard`, and the state of a page
+qml/DeviceMarks.qml      the clock, island and home indicator over a page's safe area
 qml/AnnotationLayer.qml  the marks of the note on show over a stage, in canvas pixels, and the pen
 skills/protoboard/       the Claude Code skill and formats.md; .claude-plugin/ makes the repo a plugin
 example/                 a minimal host and rounds, built when this is the top-level project; PowerHistory
-                         and its source show a singleton-backed element fed from .protoboard/data/
+                         and its source show a singleton-backed element fed from .protoboard/data/;
+                         web/ is a web project for protoboard-web
 ```
 
 ## Loop
@@ -38,7 +53,11 @@ window, the check mode renders every view: add `--protoboard-check` and
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi`, then look at `example/round/check/`;
 `example/graph-round` and `example/peak-round` exercise the data sources, `example/scene-round`
 the notes on a 3D scene that turns itself back, `example/popup-round` popups.
+`build/web/protoboard-web --protoboard example/web/round` is the same for pages, when the kit has
+Qt WebEngine (`PROTOBOARD_WEB`, on by itself then); build without it too, since most hosts are.
 A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURCES`.
+
+On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen takes its GL from one).
 
 ## Invariants and traps
 
@@ -46,8 +65,8 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   `session` initial property, so the same files load from the compiled module or, with
   `PROTOBOARD_QML_DIR`, from disk, where an import of the module would bring in a second
   copy of every type under the same names.
-- **Never name an id after an `Item` property**: `palette` and `layer` shadowed Qt's own
-  (`QQuickItemLayer` ate `layer.polyline()`).
+- **Never name an id or a property after an `Item` property**: `palette` and `layer` shadowed Qt's own
+  (`QQuickItemLayer` ate `layer.polyline()`), and a property `top` keeps the file from loading.
 - **Typing does not bump `Store.rev`.** Views rebuild on `rev`, and a rebuilt note row would
   lose the field being typed in; text edits change the note in place and only save the draft.
   Keeping a prototype, or its overall note turning empty or not, bumps `protoRev` instead,
@@ -113,11 +132,16 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   (`Stage.bare`), and so has the review but for what goes by `Window.height`.
 - **Esc goes to a prototype with an open popup first** (`Popups::escape()`), item by item from
   the one with the keyboard, since a combo box closes its own list. In an open menu or list
-  the letter keys are the prototype's too (`Session.choosing`).
+  the keys that are typed or step are the prototype's too (`Session.choosing`).
 - **The window has no `palette`**: prototypes' controls inherit the window's, and popups only
   that. The review's own tooltips (`Tip`, not the attached `ToolTip`, which the prototypes
   share) and scroll bars set their colours. Its popups at an item say where they are to be
-  (`wanted`): Qt's own place for them goes by the overlay, which is with the canvas.
+  (`wanted`): Qt's own place for them goes by the overlay, which is with the canvas. For the same
+  reason none takes a size from the overlay (`ShortcutsHelp.room`).
+- **A check fails on a key of `round.json` it does not know** (`mistakesIn()`): a new key goes there
+  too, besides `validate()` and the formats.
+- **A web page is its app's whole window** (`Review.appWindow()`), so a check gives it a window of
+  its size; the browser's own dialogs (`confirm()`) are popups like any other, in the page's layer.
 - **A note field saves whatever differs from the store**, focused or not: with its context menu
   open the field has no focus, and a paste from it must be kept.
 - **Restoring a state must leave the prototype able to go on** (`uistate.cpp`): only what differs
@@ -157,16 +181,51 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   written (`Session::tidy()`).
 - **The draft crosses into C++ as JSON text** (`JSON.stringify()`): handing over the object
   converts every stroke point and is several times slower.
-- **A closed window does not close at once**: `onClosing` refuses the close and
-  `Review.cancel()` writes the notes' images first, then `Session::finish()` exits.
+- **A closed window does not close at once**: `onClosing` refuses the close, and once the
+  reviewer says so `Review.cancel()` writes the notes' images first, then `Session::finish()` exits.
 - **A pulled source is answered on the next event-loop pass**, as a backend would; a reply
   inside the component's own `request()` would land before it marks itself loading. A
   request made while that source is being applied is dropped: the apply answers it.
 - **A prototype `type` is a constant `sourceComponent`** beside the `source` binding: a
   `sourceComponent` that changed to null after a file loaded would unload it.
+- **A round that cannot be opened gets no window**: `open()` has the session say why
+  (`Session::refuse()`) and returns false, so the agent, who can mend it, is not kept waiting.
+- **Every change to a view's notes calls `Store.remember()` first**: undo puts back the view's
+  whole list as it was, sharing the strokes' points, which nothing changes once drawn. Text typed
+  in one visit to a field is one step, and so is all one drag of the eraser takes.
+- **The round's scenarios never change; the reviewer's values go into one of their own**,
+  `custom` (`Review.customId`, `kCustom`), a copy of the one it started `from` with what was
+  `adjusted`. `Review.setCustom()` is the one way in, to the session (record sources) and to
+  `Review.properties` (the stages' Bindings) at once. Each note on it keeps that data, and opening
+  the note sets it before the view changes; changing data closes the note on show, since its
+  picture is of other data.
+- **`base`, `properties` and `dataKey` in `Review` read `scenarioId` and `custom`, not each other**:
+  a switch would else work them out from half of the scenario before, and load a setup twice.
+- **Never name a property `on` + a capital** (`onCustom`): QML takes it for a signal handler, and
+  it reads as undefined without a word.
+- **What a list in the window is built from must not change while it is used**: `DataPanel`'s
+  fields come from the round's own values (`Review.base`), not from what `adjust()` changes, and `NotesPanel`
+  has a group for every scenario, hidden when empty, not for the one on show; else a click into
+  a field would rebuild the field under it.
+- **The stage cuts at the canvas** (`content`, and the strokes in `AnnotationLayer`), as captures
+  and checks do: the reviewer must not see what the agent cannot.
+- **`protoboard-prototype:<id>` is the `objectName` of the item each prototype is in**: by it the
+  session tells which prototype a warning is of (one shown earlier takes each scenario's data
+  too, out of sight) and whether the keyboard is in one (`takesKeys()`).
+- **Only `WebPage.qml` and `DevTools.qml` import Qt WebEngine and WebSockets**, and `Stage` loads the first by
+  its file, never by its type: a type is resolved with the file that names it, and the window
+  would then not open in a host without them. `session.web` is null there, and a round with pages is refused.
+- **Everything a page sees of the review goes through its DevTools** (`WebPage`): the screen it is on,
+  the scripts before its own, answers to its requests. `emulate()` and the scripts come before `Page.navigate`, in
+  that order, since a page reads both as it starts.
+- **A page's state comes after the press** (`Stage.readPage()`): the page is another process. The capture
+  is named at once, and `Session::setCaptured()` puts the state into it, written already or not.
+- **A page is `loading` from the moment its data changes** (`WebPage.change()`), before it is told of it, or
+  a view would settle on the page of the scenario before. A page out of sight waits until it is shown.
+- **What a page says is heard only of its latest load** (`WebPage.run`): one that was left goes on talking.
 - **The review ends only through `Session`**: `open()` turns off quit-on-last-window-closed, so
-  a closed window goes through `Review.cancel()` and still writes `feedback.json`. A submit
-  whose `feedback.json` cannot be written stays open and says so; a close during a submit
-  turns it into `cancelled`.
+  a closed window asks (`EndDialog`), then goes through `Review.cancel()` and still writes
+  `feedback.json`. A submit whose `feedback.json` cannot be written stays open and says so; a
+  close during a submit turns it into `cancelled`.
 - **Round ids are checked in `Session`** (`validate()`): letters, digits, `_` and single `-`,
   so `<prototype>|<scenario>` keys and `<prototype>--<scenario>--<n>.png` names never collide.

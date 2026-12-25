@@ -1,37 +1,48 @@
 # protoboard
 
-A review board for UI prototypes in Qt Quick apps, made for working with a coding agent.
-The agent writes several prototypes of one UI element; protoboard shows them **live, inside
-your own app**, and you keep the ones worth pursuing, draw on them, pin numbered notes and
+A review board for UI prototypes in Qt Quick apps and web apps, made for working with a coding
+agent. The agent writes several prototypes of one UI element; protoboard shows them **live, inside
+your own app** (or, for the web, as pages with your app's own components), and you keep the ones worth pursuing, draw on them, pin numbered notes and
 comment. Your answer goes back to the agent as files, and it makes another round or builds
 the one you chose.
 
-![The review window: two prototypes side by side, a note on show, the notes in the sheet on the right](docs/review-window.png)
+![The review window: two prototypes side by side in the Custom scenario, its values under them, the notes in the sheet on the right](docs/review-window.png)
 
 ## How a round goes
 
 1. You ask the agent to design or change part of the UI.
-2. It writes a **round**: a `round.json` and one QML file per prototype, plus the element as
+2. It writes a **round**: a `round.json` and one QML or HTML file per prototype, plus the element as
    it is today when there is one, and the **scenarios** to show them in (typical, empty,
    long text, error…) with fake data for each: plain values, generated time series, or
    named data from a library shared by every round.
 3. It checks the round offscreen: every prototype in every scenario rendered to an image it
    looks at itself, so you never get one that fails to load.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
-   (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them
-   up. Each drawing and pin becomes a numbered note with its own text, made on the prototype
+   (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them up.
+   **Custom**, beside the agent's scenarios, is yours: it starts from any of them, and you give
+   its values as you like, in every prototype at once; the agent's stay as they are. Each drawing and pin becomes a numbered note with its own text, made on the prototype
    as it was at that moment: a turned 3D scene, an open page. The stage shows a note only
    while you make it; click it in the sheet to bring it back, with the prototype in that
    state, and go on from there by using it.
 5. **Another round** or **Build it** writes `feedback.json` and an image of every note, closes
-   the window, and wakes the agent. Closing the window counts as cancelled; your notes so far
-   still reach it, images and all, and reopening the round restores them.
+   the window, and wakes the agent. Closing the window asks first, then counts as cancelled; your
+   notes so far still reach it, images and all, and reopening the round restores them.
+
+**What the next round has in it.** Keep decides: *Another round* brings a new version of each
+prototype you kept, changed as your notes say, next to the current one. Those you did not keep
+are dropped, though the agent reads your notes on them too. Keep none, and you get all-new
+prototypes made from your notes. The window says under the button what it would do right now, and
+the next round lists what became of each of your notes.
 
 In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
 through the scenarios, **1**–**4** pick use, draw, pin and erase, **K** keeps the prototype on
 the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
-which), **D** opens the data the scenario feeds, **Enter** finishes a note, **Ctrl+Z** undoes
-the last mark of the note on show, and **Tab** reaches Keep and the two ways out.
+which), **D** opens or folds the scenario's data, **Enter** finishes a note, **Ctrl+Z** and
+**Ctrl+Shift+Z** undo and redo changes to the notes, **Ctrl** and the wheel zoom (**Ctrl+0**
+fits, **Ctrl+1** is the real size), **Space** or the middle button and a drag move about, and
+**Tab** reaches Keep and the two ways out. **?** or **F1** lists them all. A part of the
+prototype that takes keys itself (a keypad, a list with type-ahead) gets the plain ones while it
+has the focus; **Esc** takes them back.
 
 The file formats are in [skills/protoboard/formats.md](skills/protoboard/formats.md).
 
@@ -47,7 +58,51 @@ it once:
 
 The skill reads the project's own notes for how to build and start the app, so put a few
 lines in the project's `CLAUDE.md` (or a project skill): the build command, the launch command,
-where rounds go (a gitignored folder), and how to fake the app's data.
+where rounds go (a gitignored folder), and how to fake the app's data. For a web project that is
+[the program and the dev server's command](#web-projects).
+
+## Web projects
+
+A web project needs no Qt code: the program `protoboard-web` is the host. Prototypes are HTML files
+in the round folder, or addresses of your app, and any framework will do.
+
+![The review window with two web pages side by side as on an iPhone, their data under them](docs/review-window-web.png)
+
+Build it once. It needs Qt 6.8 or newer with **Qt WebEngine**, which the Qt installer lists under
+*Extensions*, and *Qt WebSockets*:
+
+```bash
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit> && cmake --build build
+build/web/protoboard-web --protoboard example/web/round
+```
+
+Then tell it about your project in `<project>/.protoboard/web.json`:
+
+```json
+{
+    "server": "http://localhost:5173",
+    "scripts": ["respond.js"],
+    "sources": { "car": { "kind": "record", "url": "/api/car" } }
+}
+```
+
+- `server` is your dev server. A round's files are loaded through it, so an `A.html` whose script is
+  `./A.tsx` imports your own components, styles and aliases, built the way your app is. Leave it out
+  for a project without a build step: its files are then served as they are.
+- `sources` are the requests a round answers with fake data: the page calls `fetch("/api/car")` as
+  always and gets what the scenario says, or its error, or an answer that never comes. No page
+  needs any code for it, and your backend need not run.
+
+**As on an iPhone.** A round says what the page is on: the screen's size, its safe areas (what
+`env(safe-area-inset-top)` gives), touch, dark mode, pixel density and the home screen. The mouse is
+then a finger, and the clock, the island and the home indicator are drawn where they would be.
+Scenarios may differ in it, so dark mode is one more scenario. The engine is still **Chromium, not
+Safari**: layout, data and flow are what you review here; before you ship, look at what depends on
+WebKit (its form controls, `backdrop-filter`, scrolling, the keyboard) on a phone.
+
+All of it is in [formats.md](skills/protoboard/formats.md#web-pages). An app that is a Qt host too,
+with web pages among its prototypes, sets `PROTOBOARD_WEB`, links `Protoboard::Web` and calls
+`protoboard::web::initialize()` and `open()` ([web.hh](src/web.hh)) in place of `protoboard::open()`.
 
 ## Adding protoboard to an app
 
@@ -142,7 +197,8 @@ sources in the project's `CLAUDE.md` so the agent knows them.
 its properties; `graph-round` and `peak-round` show two elements reading one singleton,
 `PowerHistory`, fed through its source from the shared library in `example/.protoboard/data/`;
 `scene-round` is a 3D scene to turn and draw on (it needs Qt Quick 3D in the kit);
-`popup-round` a row with a menu, a list and a dialog to open and draw on:
+`popup-round` a row with a menu, a list and a dialog to open and draw on; `web/` is a small web
+app with a round of its own, for `protoboard-web`:
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt kit>   # builds the example when top-level
@@ -154,9 +210,12 @@ build/example/protoboard_example --protoboard example/graph-round
 **Checking a round** without a window: `--protoboard-check` renders every prototype in every
 scenario into `<round>/check/`, each once it has stopped changing, and exits non-zero if
 round.json is malformed or has a misspelled key, one failed to load, or a scenario's data,
-setup or properties were bad. Run it offscreen
+setup or properties were bad. `check.json` also has what the QML engine warned of in each view.
+Run it offscreen
 on the GPU renderer, or shader effects drop out:
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check`.
+That still needs a display to get its graphics from: with none (CI, SSH, a cloud session) it
+aborts with exit code 134, and `xvfb-run -a` in front of it gives it one.
 
 ## Working on protoboard
 

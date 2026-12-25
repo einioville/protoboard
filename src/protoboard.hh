@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+class QObject;
 class QQmlApplicationEngine;
 
 // A protoboard review inside a host Qt Quick app. The host links `protoboardplugin`, adds
@@ -20,7 +21,8 @@ namespace protoboard {
 QString roundDir(const QStringList &arguments);
 
 // Loads the review window for the round in `dir` (its round.json) on `engine`. Returns
-// false, having logged why, when the window could not be loaded. The app exits once the
+// false, having logged why, when the window could not be loaded, and false without any window,
+// having said why on stdout, when the round cannot be opened (a mistake in round.json). The app exits once the
 // reviewer submits (exit code 0) or closes the window (exit code 2), after feedback.json
 // has been written into `dir`.
 //
@@ -39,6 +41,9 @@ bool open(QQmlApplicationEngine &engine, const QString &dir);
 // named outside [a-z][a-z0-9-]*, shares its name with another, or lives on another
 // thread than the engine, and when a PropertySource has no object or one on another
 // thread.
-bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources);
+//
+// `web`: what lets a round have web pages for prototypes, which web::open() (web.hh) passes;
+// without it, a round that has some does not open.
+bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceAdapter *> &sources, QObject *web = nullptr);
 
 }  // namespace protoboard

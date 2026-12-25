@@ -15,6 +15,9 @@ namespace protoboard {
 // root, "car/camera": an id where it has one, else its type), the values of its writable
 // properties. What is not a property of an object in the prototype's own tree is not in it:
 // a singleton's, or what a C++ item or a JavaScript closure keeps to itself.
+//
+// A web page's state has the same form, with the elements for objects and a `page` beside
+// them, but the page itself writes and restores it (page.js).
 class UiState : public QObject {
     Q_OBJECT
 
@@ -32,6 +35,12 @@ public:
     // The same state once more, at once: for what moved since on its own.
     void again();
     void forget();
+
+signals:
+    // Restoring is done, but for these: what was on show then and is not there now, and what is
+    // on show now and was not there then, by path (a page pushed on a StackView, a row of a
+    // ListModel). No property says how to make them, so the prototype is not quite as it was.
+    void restored(const QStringList &missing);
 
 private:
     void follow();
