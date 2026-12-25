@@ -8,6 +8,7 @@ AbstractButton {
 
     property string iconName
     property string tip
+    property real iconSize: 20
     property color iconColor: checked ? Style.window : Style.text
 
     implicitWidth: 38
@@ -29,8 +30,8 @@ AbstractButton {
         Icon {
             anchors.centerIn: parent
             name: button.iconName
-            color: button.enabled ? button.iconColor : Style.faint
-            size: 20
+            color: button.enabled ? button.iconColor : Style.off
+            size: button.iconSize
         }
     }
 }

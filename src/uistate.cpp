@@ -23,6 +23,7 @@
 #include <QVector3D>
 #include <QVector4D>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -499,6 +500,35 @@ int apply(QObject *root, const QJsonObject &state, bool all) {
     return written;
 }
 
+// What of `state` the tree of `root` has no object for, and what it shows that the state has
+// not, by path, without what is inside another such: only items on show, since a hidden one
+// changes nothing the reviewer sees, and views keep spare ones as they like.
+QStringList differing(QObject *root, const QJsonObject &state) {
+    const QJsonObject objects = state.value(QStringLiteral("objects")).toObject();
+    const Tree tree = treeOf(root);
+    QStringList paths;
+    const auto add = [&](const QString &path) {
+        const bool inside = std::any_of(paths.cbegin(), paths.cend(),
+                                        [&](const QString &outer) { return path.startsWith(outer + QLatin1Char('/')); });
+        if (!inside) {
+            paths << path;
+        }
+    };
+    // Sorted by path, so what is inside another comes after it.
+    for (auto it = objects.begin(); it != objects.end(); ++it) {
+        if (!tree.byPath.contains(it.key()) && it.value().toObject().value(QStringLiteral("visible")).toBool()) {
+            add(it.key());
+        }
+    }
+    for (const auto &[path, object] : tree.objects) {
+        const auto *item = qobject_cast<QQuickItem *>(object);
+        if (item && item->isVisible() && !objects.contains(path)) {
+            add(path);
+        }
+    }
+    return paths;
+}
+
 }  // namespace
 
 UiState::UiState(QObject *parent) : QObject(parent) {
@@ -554,6 +584,9 @@ void UiState::follow() {
     m_quiet = m_root && apply(m_root, m_state, true) > 0 ? 0 : m_quiet + 1;
     if (!m_root || m_quiet == 2 || ++m_passes == kMaxPasses) {
         m_timer.stop();
+        if (m_root) {
+            emit restored(differing(m_root, m_state));
+        }
     }
 }
 

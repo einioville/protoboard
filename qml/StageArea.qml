@@ -60,6 +60,7 @@ RowLayout {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: 28
             review: area.review
+            taken: area.review.protoId
             current: area.review.compareId
             onPicked: id => area.review.compareId = id
         }

@@ -74,6 +74,15 @@ bool open(QQmlApplicationEngine &engine, const QString &dir, const QList<SourceA
     // Feeds the sources the first scenario's data before the window, and so any
     // prototype, is created.
     auto *session = new Session(dir, checking, sources, &engine);
+    // The agent is the one who can mend its round, so it hears of it at once: a window would
+    // only tell the reviewer, and keep the agent waiting until it is closed.
+    if (!session->error().isEmpty()) {
+        session->refuse();
+        return false;
+    }
+    if (checking) {
+        session->watch(&engine);
+    }
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(session)}});
 
     const QString qmlDir = qEnvironmentVariable("PROTOBOARD_QML_DIR");

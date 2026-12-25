@@ -20,7 +20,8 @@ namespace protoboard {
 QString roundDir(const QStringList &arguments);
 
 // Loads the review window for the round in `dir` (its round.json) on `engine`. Returns
-// false, having logged why, when the window could not be loaded. The app exits once the
+// false, having logged why, when the window could not be loaded, and false without any window,
+// having said why on stdout, when the round cannot be opened (a mistake in round.json). The app exits once the
 // reviewer submits (exit code 0) or closes the window (exit code 2), after feedback.json
 // has been written into `dir`.
 //

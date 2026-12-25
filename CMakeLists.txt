@@ -22,6 +22,13 @@ qt_add_qml_module(protoboard
         qml/Style.js
         qml/ActionButton.qml
         qml/AnnotationLayer.qml
+        qml/AnswersPanel.qml
+        qml/Brief.qml
+        qml/ColorInput.qml
+        qml/DataButton.qml
+        qml/DataField.qml
+        qml/DataPanel.qml
+        qml/EndDialog.qml
         qml/Icon.qml
         qml/IconButton.qml
         qml/KeepToggle.qml
@@ -31,17 +38,20 @@ qt_add_qml_module(protoboard
         qml/NotesPanel.qml
         qml/ProtoPicker.qml
         qml/PrototypeRow.qml
+        qml/PrototypeStrip.qml
         qml/Review.qml
         qml/ReviewSheet.qml
         qml/ReviewWindow.qml
         qml/ScenarioBar.qml
-        qml/SourcesButton.qml
+        qml/ScenarioChip.qml
+        qml/ShortcutsHelp.qml
         qml/Stage.qml
         qml/StageArea.qml
         qml/Store.qml
         qml/SubmitPanel.qml
         qml/Tag.qml
         qml/ToolPalette.qml
+        qml/ValueInput.qml
     SOURCES
         src/protoboard.hh src/protoboard.cpp
         src/session.hh src/session.cpp

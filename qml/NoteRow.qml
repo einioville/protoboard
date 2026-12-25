@@ -4,9 +4,13 @@ import QtQuick.Layouts
 import "Style.js" as Style
 
 // One numbered note of a view: its badge, its text and a way to remove it. A click on the
-// badge or into the text opens the note on the stage; on the badge again, closes it.
+// badge or into the text opens the note on the stage, whichever view is on it; on the badge
+// again, closes it.
 RowLayout {
     id: row
+
+    // Its field took the keyboard, so it has to be in sight.
+    signal entered()
 
     required property Review review
     required property string viewKey
@@ -14,6 +18,20 @@ RowLayout {
 
     readonly property Store store: review.store
     readonly property bool shown: store.isShown(viewKey, note.n)
+    // The data one on the reviewer's own scenario was made on, in a line.
+    readonly property string madeOn: {
+        if (!viewKey.endsWith("|" + review.customId))
+            return ""
+        const from = review.scenarios.find(s => s.id === note.from) || {}
+        const values = note.adjusted
+        const parts = Object.keys(values.properties).map(name => name + " " + JSON.stringify(values.properties[name]))
+        for (const source in values.sources) {
+            for (const name in values.sources[source])
+                parts.push(name + " " + JSON.stringify(values.sources[source][name]))
+        }
+        return parts.length > 0 ? qsTr("%1, with %2").arg(from.label || note.from).arg(parts.join(", "))
+                                : qsTr("%1 as it is").arg(from.label || note.from)
+    }
 
     spacing: 8
 
@@ -31,7 +49,7 @@ RowLayout {
         ToolTip.visible: hovered && !row.shown
         ToolTip.text: qsTr("Show this note on the UI as it was then")
         ToolTip.delay: 500
-        onClicked: row.shown ? row.review.hideNote() : row.review.showNote(row.note.n)
+        onClicked: row.shown ? row.review.hideNote() : row.review.showNote(row.viewKey, row.note.n)
         HoverHandler { cursorShape: Qt.PointingHandCursor }
 
         contentItem: NoteBadge {
@@ -42,23 +60,57 @@ RowLayout {
         }
     }
 
-    NoteField {
-        id: field
+    // Deferred: the Repeater puts a new row in the scene only after it is completed. The
+    // request is taken only then, by a row still in it, so one that was rebuilt meanwhile leaves
+    // the request to the row in its place.
+    function takeFocus() {
+        if (row.store.wantsFocus(row.viewKey, row.note.n))
+            Qt.callLater(() => {
+                if (field && row.parent && row.store.takeFocus(row.viewKey, row.note.n)) {
+                    field.forceActiveFocus()
+                    row.entered()
+                }
+            })
+    }
+    Component.onCompleted: takeFocus()
+    Connections {
+        target: row.store
+        function onFocusRequestChanged() { row.takeFocus() }
+    }
+
+    ColumnLayout {
         Layout.fillWidth: true
-        text: row.note.text
-        placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
-        onTextChanged: if (activeFocus) row.store.setText(row.viewKey, row.note.n, text)
-        marked: row.shown
-        onPressed: row.review.showNote(row.note.n)
-        onCommitted: if (row.shown) row.review.hideNote()
-        Component.onCompleted: {
-            // Deferred: the Repeater puts the row in the scene only after this runs. The
-            // request is taken only then, so a row rebuilt before still gets it.
-            if (row.store.wantsFocus(row.viewKey, row.note.n))
-                Qt.callLater(() => {
-                    if (field && row.store.takeFocus(row.viewKey, row.note.n))
-                        field.forceActiveFocus()
-                })
+        spacing: 4
+
+        NoteField {
+            id: field
+            Layout.fillWidth: true
+            text: row.note.text
+            placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
+            onTextChanged: if (activeFocus) row.store.setText(row.viewKey, row.note.n, text)
+            marked: row.shown
+            onPressed: row.review.showNote(row.viewKey, row.note.n)
+            onCommitted: if (row.shown) row.review.hideNote()
+            onUndoPast: row.review.undo(true)
+            onRedoPast: row.review.redo(true)
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: row.madeOn
+            color: Style.dim
+            font.pixelSize: Style.smallFont
+            wrapMode: Text.Wrap
+        }
+        // Only while it is on show: that is when the prototype was put back.
+        Text {
+            Layout.fillWidth: true
+            visible: row.shown && row.review.session.notRestored.length > 0
+            text: qsTr("The picture is as it was, but the prototype behind it could not be put back whole (%1). Using it goes on from there.")
+                .arg(row.review.session.notRestored.map(path => path.replace(/^.*\//, "").replace(/^QQuick/, "").replace(/[#[].*$/, "")).join(", "))
+            color: Style.warn
+            font.pixelSize: Style.smallFont
+            wrapMode: Text.Wrap
         }
     }
 

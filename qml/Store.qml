@@ -9,6 +9,9 @@ import QtQuick
 // overall note going from empty to not, bumps `protoRev` instead, so no note row is rebuilt
 // for it. Typing into a note bumps neither, so a field being typed in is never rebuilt under
 // the cursor.
+//
+// Every change to the notes can be undone and redone, whichever view it was in: `past` and
+// `future` hold, for each, the notes of its view as they were before it.
 QtObject {
     id: store
 
@@ -21,6 +24,22 @@ QtObject {
     property var protos: ({})
     property var views: ({})
     property string roundNote: ""
+    // The reviewer's own scenario, {from, adjusted} (see Review.custom), and data of it they
+    // want shown in the next round, each {label, from, adjusted}.
+    property var custom: ({ from: "", adjusted: { properties: {}, sources: {} } })
+    property var scenarios: []
+
+    // Changes to take back and to make again, the latest last: {key, notes, n, then, typed}:
+    // the view's notes on the other side of the change, the note it is about there and here
+    // (0 when there is none), and whether it is only the note's text.
+    property var past: []
+    property var future: []
+    readonly property bool canUndo: past.length > 0
+    readonly property bool canRedo: future.length > 0
+    // The note whose text is being typed: all of one visit to its field is one change.
+    property var typing: null
+    // A press of the eraser with its drag is one change too: null, else {kept} once it has one.
+    property var gesture: null
 
     // The note just added or drawn on, whose field takes the keyboard once its row is built: asked
     // for once, and taken by that row (takeFocus()).
@@ -84,11 +103,77 @@ QtObject {
         roundNote = text
         scheduleSave()
     }
+    function setCustom(data) {
+        custom = data
+        scheduleSave()
+    }
+    function addScenario(label, data) {
+        scenarios = scenarios.concat([Object.assign({ label: label }, JSON.parse(JSON.stringify(data)))])
+        scheduleSave()
+    }
+    function removeScenario(index) {
+        scenarios = scenarios.filter((_, i) => i !== index)
+        scheduleSave()
+    }
+
+    // The view's notes as they are now, apart from what later changes do to them. A stroke
+    // never changes once it is drawn, so its points are shared.
+    function snapshot(viewKey) {
+        return notes(viewKey).map(note => Object.assign({}, note, note.strokes ? { strokes: note.strokes.slice() } : {}))
+    }
+    // Called before each change to a view's notes: it is about note `n` before and `then` after.
+    function remember(viewKey, n, then, typed) {
+        typing = typed ? { key: viewKey, n: n } : null
+        if (gesture && gesture.kept) {
+            past[past.length - 1].then = then
+            return
+        }
+        past = past.slice(-199).concat([{ key: viewKey, notes: snapshot(viewKey), n: n, then: then, typed: !!typed }])
+        future = []
+        if (gesture)
+            gesture.kept = true
+    }
+    // Puts back the notes a change left behind. Returns {key, n}: the view it was in and the
+    // note to show for it, 0 for none; null when there was no change.
+    function undo() {
+        // Text typed and then taken back in the field itself left nothing to undo.
+        while (past.length > 0) {
+            const last = past[past.length - 1]
+            const then = last.typed ? last.notes.find(note => note.n === last.n) : null
+            if (!then || (find(last.key, last.n) || {}).text !== then.text)
+                break
+            past = past.slice(0, -1)
+        }
+        if (past.length === 0)
+            return null
+        const change = past[past.length - 1]
+        past = past.slice(0, -1)
+        future = future.concat([swap(change)])
+        return { key: change.key, n: change.n }
+    }
+    function redo() {
+        if (future.length === 0)
+            return null
+        const change = future[future.length - 1]
+        future = future.slice(0, -1)
+        past = past.concat([swap(change)])
+        return { key: change.key, n: change.n }
+    }
+    function swap(change) {
+        const back = { key: change.key, notes: snapshot(change.key), n: change.then, then: change.n, typed: change.typed }
+        views[change.key] = change.notes
+        typing = null
+        joining = false
+        changed()
+        return back
+    }
 
     function setText(viewKey, n, text) {
         const note = find(viewKey, n)
-        if (!note)
+        if (!note || note.text === text)
             return
+        if (!typing || typing.key !== viewKey || typing.n !== n)
+            remember(viewKey, n, n, true)
         // The drawing has said what it says: the next stroke starts another.
         if (note.text.length === 0 && text.length > 0 && isShown(viewKey, n))
             joining = false
@@ -96,6 +181,8 @@ QtObject {
         scheduleSave()
     }
 
+    // Asks for the keyboard for a note's field, whose row is about to be built anew.
+    function requestFocus(viewKey, n) { focusRequest = { key: viewKey, n: n } }
     // True once for the note that asked for the keyboard; the row that takes it ends
     // the request, so a row rebuilt later does not take it again.
     function takeFocus(viewKey, n) {
@@ -112,6 +199,7 @@ QtObject {
         const note = find(viewKey, n)
         shownKey = note ? viewKey : ""
         shownN = note ? n : 0
+        typing = null
         joining = !!note && note.kind === "drawing"
     }
     function hide() { show("", 0) }
@@ -119,14 +207,15 @@ QtObject {
     // Whether a stroke on the view joins the drawing on show; else it starts one.
     function joins(viewKey) { return joining && shownKey === viewKey }
 
-    // `capture` is what a drawing the stroke starts is made on.
-    function addStroke(viewKey, stroke, capture) {
+    // `made` is what a drawing the stroke starts is made on (Review.capture()).
+    function addStroke(viewKey, stroke, made) {
         if (joins(viewKey)) {
+            remember(viewKey, shownN, shownN)
             shown.strokes.push(stroke)
             // Its row is built anew: the keyboard goes back into its field.
-            focusRequest = { key: viewKey, n: shownN }
+            requestFocus(viewKey, shownN)
         } else {
-            add(viewKey, { kind: "drawing", text: "", color: stroke.color, strokes: [stroke], capture: capture })
+            add(viewKey, Object.assign({ kind: "drawing", text: "", color: stroke.color, strokes: [stroke] }, made))
         }
         changed()
     }
@@ -141,8 +230,8 @@ QtObject {
         return String(color)
     }
 
-    function addPin(viewKey, x, y, color, capture) {
-        add(viewKey, { kind: "pin", text: "", color: colorText(color), x: x, y: y, capture: capture })
+    function addPin(viewKey, x, y, color, made) {
+        add(viewKey, Object.assign({ kind: "pin", text: "", color: colorText(color), x: x, y: y }, made))
         changed()
     }
 
@@ -150,13 +239,15 @@ QtObject {
     function add(viewKey, note) {
         const list = ensureView(viewKey)
         note.n = list.length + 1
+        remember(viewKey, 0, note.n)
         list.push(note)
         show(viewKey, note.n)
-        focusRequest = { key: viewKey, n: note.n }
+        requestFocus(viewKey, note.n)
     }
 
     // Removes a note; the others keep the numbers 1..n.
     function removeNote(viewKey, n) {
+        remember(viewKey, n, 0)
         views[viewKey] = (views[viewKey] || []).filter(note => note.n !== n)
         views[viewKey].forEach((note, i) => note.n = i + 1)
         if (isShown(viewKey, n))
@@ -166,18 +257,8 @@ QtObject {
         changed()
     }
 
-    // Takes back the last stroke of the drawing on show, or the note with its only one.
-    function undo() {
-        if (!shown)
-            return
-        if (shown.kind === "drawing" && shown.strokes.length > 1) {
-            shown.strokes.pop()
-            changed()
-        } else {
-            removeNote(shownKey, shownN)
-        }
-    }
-
+    function beginErasing() { gesture = { kept: false } }
+    function endErasing() { gesture = null }
     // Removes the strokes of the drawing on show, or the pin, within `radius` of (x, y).
     function eraseAt(x, y, radius) {
         if (!shown)
@@ -195,6 +276,7 @@ QtObject {
         if (kept.length === 0) {
             removeNote(shownKey, shownN)
         } else if (shown.kind === "drawing" && kept.length < shown.strokes.length) {
+            remember(shownKey, shownN, shownN)
             shown.strokes = kept
             changed()
         }
@@ -226,7 +308,8 @@ QtObject {
     }
 
     function draft() {
-        return { format: "protoboard-draft/1", roundNote: roundNote, protos: protos, views: views }
+        return Object.assign({ format: "protoboard-draft/1", roundNote: roundNote, protos: protos, views: views,
+                               scenarios: scenarios }, custom.from !== "" ? { custom: custom } : {})
     }
 
     function scheduleSave() {
@@ -249,6 +332,11 @@ QtObject {
         protos = saved.protos || {}
         views = saved.views || {}
         roundNote = saved.roundNote || ""
+        scenarios = saved.scenarios || []
+        if (saved.custom)
+            custom = { from: saved.custom.from, adjusted: Object.assign({ properties: {}, sources: {} }, saved.custom.adjusted) }
+        past = []
+        future = []
         for (const k in views) {
             for (const note of views[k]) {
                 note.color = colorText(note.color)
@@ -284,10 +372,12 @@ QtObject {
             roundNote: roundNote,
             prototypes: []
         }
+        if (scenarios.length > 0)
+            result.scenarios = scenarios.map(s => Object.assign({ label: s.label }, given(s)))
         for (const p of round.prototypes || []) {
             const entry = { id: p.id, label: p.label || p.id, selected: proto(p.id).selected,
                             note: proto(p.id).note, views: [] }
-            for (const s of scenarioIds(round)) {
+            for (const s of scenarioIds(round).concat(["custom"])) {
                 const k = key(p.id, s)
                 const list = views[k] || []
                 if (list.length === 0)
@@ -297,6 +387,8 @@ QtObject {
                     const said = { n: note.n, kind: note.kind, text: note.text,
                                    image: images.includes(name) ? "feedback/" + name + ".png" : "",
                                    state: note.capture ? "captures/" + note.capture + ".json" : "" }
+                    if (s === "custom")
+                        Object.assign(said, given(note))
                     return Object.assign(said, note.kind === "pin" ? { at: [Math.round(note.x), Math.round(note.y)] }
                                                                    : { box: bounds(note), color: note.color })
                 }) })
@@ -304,6 +396,16 @@ QtObject {
             result.prototypes.push(entry)
         }
         return result
+    }
+
+    // The data of the reviewer's own scenario in `made`, {from, adjusted}, without what is empty.
+    function given(made) {
+        const parts = {}
+        for (const part of ["properties", "sources"]) {
+            if (Object.keys(made.adjusted[part] || {}).length > 0)
+                parts[part] = made.adjusted[part]
+        }
+        return Object.assign({ from: made.from }, Object.keys(parts).length > 0 ? { adjusted: parts } : {})
     }
 
     function scenarioIds(round) {

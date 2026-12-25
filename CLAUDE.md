@@ -3,24 +3,31 @@
 What it is and how a host uses it: [README.md](README.md). The round, feedback and check
 formats: [skills/protoboard/formats.md](skills/protoboard/formats.md); change them together with
 `Store.feedback()`, `UiState`, `Review.check()` and `Session::finishCheck()`, which write them,
-and `ScenarioData`, which reads scenarios' `sources`.
+`validate()` and `Session::resolveAnswers()`, which read `round.json`, and `ScenarioData`, which
+reads scenarios' `sources`. What *Another round* and *Build it* promise is said three times:
+`SubmitPanel.qml`, the skill's step 5 and the README.
 
 ## Layout
 
 ```
 src/protoboard.{hh,cpp}  the host API: roundDir(), open()
 src/session.{hh,cpp}     one round folder: reads round.json and the draft, writes feedback/check files, exits;
-                         feeds the host's data sources each scenario's data and answers their requests
+                         feeds the host's data sources each scenario's data, the reviewer's own scenario's
+                         too, and answers their requests; collects a check's warnings by view
 src/sourceadapter.{hh,cpp}  the host's side of a data source (SourceAdapter), and PropertySource
 src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data library, generators, errors
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
 src/noteimage.{hh,cpp}   a note's image: a capture's picture with that note painted on it
-qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard; check mode's start
-qml/Review.qml           shared state: current prototype/scenario, tool, making and opening a note, submit, check
-qml/Store.qml            what the reviewer said: kept, notes per view (pins and drawings), the one on show, draft
-qml/SourcesButton.qml    the Data chip after the scenarios: what the scenario on show feeds the host
+qml/ReviewWindow.qml     the window: stage column + ReviewSheet; keyboard (ShortcutsHelp.qml lists it); check mode's start
+qml/Review.qml           shared state: current prototype/scenario, the reviewer's own scenario, tool, zoom, making
+                         and opening a note, submit, check
+qml/Store.qml            what the reviewer said: kept, notes per view (pins and drawings), the one on show, undo, draft
+qml/ReviewSheet.qml      the right side: Brief, AnswersPanel, the prototypes (PrototypeStrip when low), NotesPanel, SubmitPanel
+qml/ScenarioBar.qml      the scenarios (a ScenarioChip each), the reviewer's own apart from them, and DataButton
+qml/DataPanel.qml        under the stage: the scenario's values (a DataField each), to change in the reviewer's own,
+                         what its sources hold, and data saved for the next round
 qml/Stage.qml            one prototype in one scenario at canvas size; keeps each prototype built once shown;
-                         takes captures and shows the picture of the note on show
+                         zooms and moves it; takes captures and shows the picture of the note on show
 qml/AnnotationLayer.qml  the marks of the note on show over a stage, in canvas pixels, and the pen
 skills/protoboard/       the Claude Code skill and formats.md; .claude-plugin/ makes the repo a plugin
 example/                 a minimal host and rounds, built when this is the top-level project; PowerHistory
@@ -37,6 +44,8 @@ window, the check mode renders every view: add `--protoboard-check` and
 `example/graph-round` and `example/peak-round` exercise the data sources, `example/scene-round`
 the notes on a 3D scene that turns itself back.
 A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURCES`.
+
+On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen takes its GL from one).
 
 ## Invariants and traps
 
@@ -103,16 +112,40 @@ A new QML file goes into `QML_FILES` in `CMakeLists.txt`, a C++ file into `SOURC
   written (`Session::tidy()`).
 - **The draft crosses into C++ as JSON text** (`JSON.stringify()`): handing over the object
   converts every stroke point and is several times slower.
-- **A closed window does not close at once**: `onClosing` refuses the close and
-  `Review.cancel()` writes the notes' images first, then `Session::finish()` exits.
+- **A closed window does not close at once**: `onClosing` refuses the close, and once the
+  reviewer says so `Review.cancel()` writes the notes' images first, then `Session::finish()` exits.
 - **A pulled source is answered on the next event-loop pass**, as a backend would; a reply
   inside the component's own `request()` would land before it marks itself loading. A
   request made while that source is being applied is dropped: the apply answers it.
 - **A prototype `type` is a constant `sourceComponent`** beside the `source` binding: a
   `sourceComponent` that changed to null after a file loaded would unload it.
+- **A round that cannot be opened gets no window**: `open()` has the session say why
+  (`Session::refuse()`) and returns false, so the agent, who can mend it, is not kept waiting.
+- **Every change to a view's notes calls `Store.remember()` first**: undo puts back the view's
+  whole list as it was, sharing the strokes' points, which nothing changes once drawn. Text typed
+  in one visit to a field is one step, and so is all one drag of the eraser takes.
+- **The round's scenarios never change; the reviewer's values go into one of their own**,
+  `custom` (`Review.customId`, `kCustom`), a copy of the one it started `from` with what was
+  `adjusted`. `Review.setCustom()` is the one way in, to the session (record sources) and to
+  `Review.properties` (the stages' Bindings) at once. Each note on it keeps that data, and opening
+  the note sets it before the view changes; changing data closes the note on show, since its
+  picture is of other data.
+- **`base`, `properties` and `dataKey` in `Review` read `scenarioId` and `custom`, not each other**:
+  a switch would else work them out from half of the scenario before, and load a setup twice.
+- **Never name a property `on` + a capital** (`onCustom`): QML takes it for a signal handler, and
+  it reads as undefined without a word.
+- **What a list in the window is built from must not change while it is used**: `DataPanel`'s
+  fields come from the round's own values (`Review.base`), not from what `adjust()` changes, and `NotesPanel`
+  has a group for every scenario, hidden when empty, not for the one on show; else a click into
+  a field would rebuild the field under it.
+- **The stage cuts at the canvas** (`content`, and the strokes in `AnnotationLayer`), as captures
+  and checks do: the reviewer must not see what the agent cannot.
+- **`protoboard-prototype:<id>` is the `objectName` of the item each prototype is in**: by it the
+  session tells which prototype a warning is of (one shown earlier takes each scenario's data
+  too, out of sight) and whether the keyboard is in one (`takesKeys()`).
 - **The review ends only through `Session`**: `open()` turns off quit-on-last-window-closed, so
-  a closed window goes through `Review.cancel()` and still writes `feedback.json`. A submit
-  whose `feedback.json` cannot be written stays open and says so; a close during a submit
-  turns it into `cancelled`.
+  a closed window asks (`EndDialog`), then goes through `Review.cancel()` and still writes
+  `feedback.json`. A submit whose `feedback.json` cannot be written stays open and says so; a
+  close during a submit turns it into `cancelled`.
 - **Round ids are checked in `Session`** (`validate()`): letters, digits, `_` and single `-`,
   so `<prototype>|<scenario>` keys and `<prototype>--<scenario>--<n>.png` names never collide.

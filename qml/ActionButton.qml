@@ -26,7 +26,7 @@ AbstractButton {
     contentItem: Text {
         id: label
         text: button.text
-        color: !button.enabled ? Style.faint : button.primary ? Style.window : Style.text
+        color: !button.enabled ? Style.off : button.primary ? Style.window : Style.text
         font.pixelSize: Style.font
         font.weight: Font.DemiBold
         horizontalAlignment: Text.AlignHCenter

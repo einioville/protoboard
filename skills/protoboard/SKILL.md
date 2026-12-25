@@ -58,10 +58,18 @@ One folder per round: `<rounds>/<element-slug>/round-<n>/`, so earlier feedback 
   shows.
 - **Files.** A prototype is plain QML importing the app's modules. New parts go in the
   round folder beside it, named in PascalCase, and are used by name.
-- **Brief.** `brief` says what the user asked and, from round 2 on, what changed in answer
-  to which note.
+- **Ranges.** Beside your scenarios the window has the user's own, Custom, where they try other
+  values of a scenario's `properties` and records. Give each number with sensible ends a range ([formats.md](formats.md#ranges)), so it
+  is a slider.
+- **Brief.** `brief` says what the user asked and what this round tries.
+- **Answers.** From round 2 on, `answers` says what became of **every** note of the round
+  before, overall notes and the round's note included ([formats.md](formats.md#answers)): one
+  line on what changed and which prototypes show it, or why it was not done. The window lists
+  them beside the prototypes. Keep each round in `round-<n>/` beside the last, since that is
+  where the notes are looked up.
 
-Done when `round.json` names every file it lists and every scenario from step 1.
+Done when `round.json` names every file it lists, every scenario from step 1 and, from round 2
+on, an answer to every note.
 
 ## 3. Check every prototype
 
@@ -71,16 +79,21 @@ Run the round in check mode, offscreen (no window on the user's desktop):
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check
 ```
 
+On a machine with no display at all (CI, SSH, a cloud session) this aborts with exit code 134
+and writes no `check.json`: put `xvfb-run -a` in front of it.
+
 It renders every prototype in every scenario into `<round>/check/` and exits 1 if any
 failed to load or a scenario's data was bad (each error names the scenario, the source and
 the place in the file), with the errors on stdout. Fix what failed. Then look at every render
 yourself and judge it as the user will (one caught still loading needs a `settle` on its
 prototype): clipped or overlapping text, wrong data, empty
-areas, something that does not match its summary. Warnings on stdout that name a round
-file are bugs too. Fix and check again.
+areas, something that does not match its summary, content cut at the canvas edge (the user
+sees it cut too: make the canvas larger for a shadow or a badge that sticks out). A view marked
+`WARNED` lists what was logged while it was shown, `warnings` in `check.json`: one that names a
+round file is a bug too, though the check passes. Fix and check again.
 
-Done when the check exits 0, no warning names a round file, and you have looked at every
-image in `check/` and would show each one.
+Done when the check exits 0, no view's `warnings` name a round file, no note is reported
+without an answer, and you have looked at every image in `check/` and would show each one.
 
 ## 4. Present and wait
 
@@ -92,6 +105,7 @@ Start the review in the background so you are woken when it ends:
 
 Tell the user the window is open: the prototypes by letter with what each tries, and the
 scenarios. Then end your turn. The window closing is your signal; there is nothing to poll.
+When the command exits 1 at once, no window opened: it printed what is wrong with the round.
 
 ## 5. Read the answer
 
@@ -100,11 +114,21 @@ carries meaning the text leaves out (what is circled, where an arrow points), an
 with no text is a note too. Coordinates are canvas pixels on that image. It shows the
 prototype in the state the note was made on, which may differ from note to note; when that
 state matters and the image does not tell it (a camera's angle, a scroll position), look it up
-in the note's `state` file.
+in the note's `state` file. Notes under the scenario `custom` are on data the user made: that of
+the scenario it is `from`, with the `adjusted` values in it.
 
-- `another-round`: what was kept is the direction, the notes are the changes. Write the
-  next round (step 2) with `round` + 1, carrying the Current baseline, and say in `brief`
-  how each note was answered. Check, present, read again.
+- `another-round`: write the next round (step 2) with `round` + 1. The window told the user
+  what is in it, so hold to that:
+  - **Current**, whenever this round had it.
+  - **Each kept prototype, in a new version** with its notes done, and variations on it where
+    the notes leave a choice open. Say in its `summary` which one it comes from.
+  - **Nothing of a prototype that was not kept**: it does not come back. Its notes still count:
+    what the user liked or disliked there goes into the new versions.
+  - **With nothing kept** (or only Current), all-new prototypes, from what the notes say.
+  - **Each of `scenarios`**, the data the user saved: a scenario of its own, the one it is
+    `from` with its `adjusted` values in it.
+
+  Answer every note in `answers`. Check, present, read again.
 - `build`: put what was kept into the app's real code. Several kept prototypes mean
   "combine these"; when the notes do not say how, ask. Then the project's after-build steps.
 - `cancelled` (exit 2): the window was closed. The notes so far are in the file; ask the

@@ -9,6 +9,8 @@ Item {
 
     required property Review review
     required property string viewKey
+    // Screen pixels to one of the component's: what a hand can aim at stays the same.
+    property real viewScale: 1
 
     readonly property Store store: review.store
     readonly property var note: store.shownKey === viewKey ? store.shown : null
@@ -17,8 +19,8 @@ Item {
         store.rev
         return note && !isPin ? note.strokes.slice() : []
     }
-    // What the drawing under way is made on.
-    property string capture: ""
+    // What the drawing under way is made on (Review.capture()).
+    property var made: null
     // The stroke under the pointer, as flat x, y pairs, growing in place. It is drawn in
     // chunks: every 64 points the chunk drawn so far becomes a Shape of its own, so a move
     // redraws only the last chunk, however long the stroke.
@@ -41,21 +43,43 @@ Item {
         return out
     }
 
-    Repeater {
-        model: overlay.strokes
+    // Cut at the canvas, as they are in the note's image.
+    Item {
+        id: ink
+        anchors.fill: parent
+        clip: true
+
+        Repeater {
+            model: overlay.strokes
+
+            Shape {
+                required property var modelData
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+
+                ShapePath {
+                    strokeColor: modelData.color
+                    strokeWidth: modelData.width
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    PathPolyline { path: overlay.polyline(modelData.points) }
+                }
+            }
+        }
 
         Shape {
-            required property var modelData
             anchors.fill: parent
+            visible: overlay.liveTail.length > 0
             preferredRendererType: Shape.CurveRenderer
 
             ShapePath {
-                strokeColor: modelData.color
-                strokeWidth: modelData.width
+                strokeColor: overlay.review.pen
+                strokeWidth: overlay.review.penWidth
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: overlay.polyline(modelData.points) }
+                PathPolyline { path: overlay.liveTail }
             }
         }
     }
@@ -88,21 +112,6 @@ Item {
         }
     }
 
-    Shape {
-        anchors.fill: parent
-        visible: overlay.liveTail.length > 0
-        preferredRendererType: Shape.CurveRenderer
-
-        ShapePath {
-            strokeColor: overlay.review.pen
-            strokeWidth: overlay.review.penWidth
-            fillColor: "transparent"
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
-            PathPolyline { path: overlay.liveTail }
-        }
-    }
-
     // Looking at a note ends with the first press or turn of the wheel, which goes on to the
     // component, in the state the note shows.
     MouseArea {
@@ -124,20 +133,22 @@ Item {
         // Not while the notes' images are being written: they are of the notes as they were.
         enabled: overlay.review.mode !== "use" && !overlay.review.busy
         preventStealing: true
-        cursorShape: overlay.review.mode === "pin" ? Qt.PointingHandCursor : Qt.CrossCursor
+        cursorShape: overlay.review.mode === "pin" ? Qt.PointingHandCursor
+                   : overlay.review.mode === "erase" && !overlay.store.shown ? Qt.ForbiddenCursor : Qt.CrossCursor
 
         onPressed: mouse => {
             const mode = overlay.review.mode
             if (mode === "draw") {
                 overlay.endLive()
-                overlay.capture = overlay.store.joins(overlay.viewKey) ? "" : overlay.review.capture()
+                overlay.made = overlay.store.joins(overlay.viewKey) ? null : overlay.review.capture()
                 overlay.live = [mouse.x, mouse.y]
                 overlay.liveTail = [Qt.point(mouse.x, mouse.y)]
             } else if (mode === "pin") {
                 overlay.store.addPin(overlay.viewKey, mouse.x, mouse.y, overlay.review.pen, overlay.review.capture())
                 overlay.review.captured()
             } else if (mode === "erase") {
-                overlay.store.eraseAt(mouse.x, mouse.y, 10)
+                overlay.store.beginErasing()
+                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale)
             }
         }
         onPositionChanged: mouse => {
@@ -145,11 +156,11 @@ Item {
             if (mode === "draw" && overlay.live.length > 0) {
                 const n = overlay.live.length
                 const dx = mouse.x - overlay.live[n - 2], dy = mouse.y - overlay.live[n - 1]
-                if (dx * dx + dy * dy >= 4) {
+                if (dx * dx + dy * dy >= 4 / (overlay.viewScale * overlay.viewScale)) {
                     const point = Qt.point(mouse.x, mouse.y)
                     overlay.live.push(mouse.x, mouse.y)
                     if (overlay.liveTail.length >= 64) {
-                        overlay.liveChunks.push(liveChunk.createObject(overlay, { points: overlay.liveTail }))
+                        overlay.liveChunks.push(liveChunk.createObject(ink, { points: overlay.liveTail }))
                         overlay.liveTail = [overlay.liveTail[overlay.liveTail.length - 1], point]
                     } else {
                         overlay.liveTail.push(point)
@@ -157,20 +168,22 @@ Item {
                     }
                 }
             } else if (mode === "erase") {
-                overlay.store.eraseAt(mouse.x, mouse.y, 10)
+                overlay.store.eraseAt(mouse.x, mouse.y, 10 / overlay.viewScale)
             }
         }
         onReleased: {
+            overlay.store.endErasing()
             if (overlay.live.length === 0)
                 return
             // A tap leaves a dot.
             const points = overlay.live.length > 2 ? overlay.live : overlay.live.concat([overlay.live[0] + 0.5, overlay.live[1]])
             overlay.store.addStroke(overlay.viewKey, { color: overlay.review.pen.toString(), width: overlay.review.penWidth, points: points },
-                                    overlay.capture)
+                                    overlay.made)
             overlay.endLive()
             overlay.review.captured()
         }
         onCanceled: {
+            overlay.store.endErasing()
             overlay.endLive()
             overlay.review.captured()
         }

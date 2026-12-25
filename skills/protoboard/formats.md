@@ -45,14 +45,19 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
         { "id": "current", "label": "Current", "baseline": true, "type": "Tesla.Home.CarCard",
           "summary": "One line: the design choice this prototype makes." },
         { "id": "A", "label": "Ring gauge", "file": "A.qml", "summary": "…", "width": 700, "height": 464 }
-    ]
+    ],
+    "ranges": { "properties": { "range": { "min": 0, "max": 600 } },
+                "sources": { "car": { "BatteryLevel": { "min": 0, "max": 100 } } } },
+    "answers": [ { "note": "A/parked/1", "text": "The bar is 12 px now", "in": ["A"] } ]
 }
 ```
 
 - `canvas`: the size the element has where it lives in the app, in its own pixels; every
   prototype is created at this size (a prototype's own `width` / `height` override it).
   `background` is a colour drawn under it; `backdrop` a QML file drawn under it instead, for
-  what the element sits on in the app (a wallpaper, a glass panel's backdrop).
+  what the element sits on in the app (a wallpaper, a glass panel's backdrop). What a prototype
+  draws outside its canvas is cut, in the window as in every image: give an element with a
+  shadow or a badge that sticks out a larger one.
 - `scenarios`: the states every prototype is shown in, each with its fake data, given four
   ways. Use the first that fits:
   - `sources`: data for the host's **data sources** (its singletons, models and histories),
@@ -80,15 +85,43 @@ protoboard writes back into the same folder. Paths in `round.json` are relative 
   version needs no file at all; it has one or the other.
 - **Ids** of prototypes and of scenarios are letters and digits with single `-` or `_`
   between them (`current`, `A`, `near-fuse`), each used once in its list, ignoring case,
-  since they make up file names. A round with a bad id, no prototypes, or a prototype
-  with neither `file` nor `type` does not open: the window and the check say what is
-  wrong, where.
+  since they make up file names. No scenario is called `custom`: that is the reviewer's own. A round with a bad id, no prototypes, or a prototype
+  with neither `file` nor `type` does not open: the review, like the check, prints what is
+  wrong, where, and exits 1 at once, with no window.
+- `ranges` and `answers`: below.
 - `settle`: on the round or on a prototype (which wins), the least time in milliseconds
   a view takes before it is rendered for a check, for content that arrives after a pause
   (a loading timer, a slow reply). See [check.json](#checkjson).
 - A prototype file is ordinary QML loaded from disk in the host's own engine: it imports the
   host's modules (and so its singletons and components), and QML files beside it in the round
   folder are available to it by name, so a prototype can be split into parts.
+
+### Ranges
+
+The scenarios of the round stay as they are written. Beside them the window has one of the
+reviewer's own, **Custom**: it starts from any of them, and there its `properties` and the fields
+of its `record` sources can be given other values, for every prototype at once: a switch for true
+or false, a field for a number, text or a `$time`, a colour picker for text like `"#rrggbb"`.
+Lists and objects are only shown, as are `series` and `list` sources; `data` and `setup` are the
+starting scenario's.
+
+`ranges` gives a number its least and most, by property, and by source and field, whichever
+scenario it starts from: it is then a slider beside its field. `step` is the slider's step (without one, 1
+between whole numbers at least 10 apart, else a hundredth of the range). Text that reads as a
+number may have a range too, and stays text. Each name must be one some scenario gives.
+
+### Answers
+
+What became of each note of the round before, one entry per note, shown beside the prototypes
+with the note's own text and image:
+
+- `note`: `"<prototype>/<scenario>/<n>"`, by the ids and number in that round's
+  `feedback.json`; `"<prototype>"` for its overall note; `"roundNote"` for the whole round's.
+- `text`: what was done, or why nothing was.
+- `in`: the prototypes of this round that show it. Leave it out, or empty, when none does.
+
+The notes are looked up in `../round-<n-1>/feedback.json`. When that is there, a check fails on
+an answer to a note it does not have, and names the notes without an answer, as the window does.
 
 ## Data sources
 
@@ -100,8 +133,9 @@ of that scenario is created. A **pulled** source is one the component asks for i
 history as it is shown, a refresh); protoboard answers each request from the scenario on
 show, so a pulled source needs nothing more than its data.
 
-The review window's **Data** chip, after the scenarios, lists what the scenario on show
-feeds: each source, its kind, where its data comes from, what it holds, and its errors.
+The review window's **Data** chip, after the scenarios, opens what the scenario on show
+feeds: each source, its kind, where its data comes from, what it holds, and its errors. Other
+values go into the reviewer's own scenario ([Ranges](#ranges)).
 
 ### Kinds
 
@@ -186,6 +220,9 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
     "round": 1,
     "decision": "another-round",
     "roundNote": "Note for the whole round",
+    "scenarios": [
+        { "label": "Nearly empty", "from": "parked", "adjusted": { "sources": { "car": { "BatteryLevel": 2 } } } }
+    ],
     "prototypes": [
         {
             "id": "current", "label": "Current", "selected": true,
@@ -199,6 +236,14 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
                         { "n": 2, "kind": "drawing", "text": "Merge these", "box": [425, 400, 190, 56], "color": "#ff4f5e",
                           "image": "feedback/current--parked--2.png", "state": "captures/current--parked--2.json" }
                     ]
+                },
+                {
+                    "scenario": "custom",
+                    "notes": [
+                        { "n": 1, "kind": "pin", "text": "Nothing says it needs charging", "at": [40, 60],
+                          "image": "feedback/current--custom--1.png", "state": "captures/current--custom--1.json",
+                          "from": "parked", "adjusted": { "properties": { "range": 8 } } }
+                    ]
                 }
             ]
         }
@@ -209,7 +254,11 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
 - `decision`: `another-round` (make new prototypes from what was kept and said), `build` (put
   what was kept into the app), or `cancelled` (the window was closed: the notes so far, no
   decision). At least one prototype is `selected` when the decision is `build`.
-- `views`: only the scenarios with notes.
+- `selected`: kept. For `another-round`, the prototypes to go on from: the next round has a new
+  version of each, next to the current one. The others do not come back, but their notes count.
+- `scenarios`: data the reviewer saved for the next round, if any: the scenario it is `from`, with
+  the `adjusted` values in place of its own (left out when all are its own).
+- `views`: only the scenarios with notes, the reviewer's own, `custom`, last.
 - `notes`: a pin's `at` is its spot; a drawing's `box` is `[x, y, width, height]` round its
   strokes, both in canvas pixels. A drawing may carry no text: the strokes are the note (a
   circle round something, an arrow, a crossed-out part).
@@ -217,6 +266,10 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
   reviewer began the note (a turned 3D view, an open page), so notes of one view may show it
   in different states. Empty if it could not be saved.
 - `state`: the state the image shows (below). Notes made on the same picture share one.
+- `from` and `adjusted`, on a note of `custom`: the data it was made on, which the image shows and
+  which may differ from note to note: the scenario of the round it started from, and the values the
+  reviewer gave instead of that one's, as `properties` and `sources` would give them (left out
+  when there were none).
 
 ### State
 
@@ -237,12 +290,18 @@ you need (`grep '"camera"'`) rather than read it whole:
 - Every writable property is there, as numbers, strings, `[x, y, z]` for vectors, a colour as
   `#aarrggbb`, a reference to another object as `{"$object": "<path>"}`. State kept elsewhere
   is not: in a singleton, a C++ item's own members, a JavaScript variable.
+- Opening a note puts the prototype back into its state, but makes and removes no objects: a
+  page pushed on a `StackView` since, or a row added to a `ListModel`, stays, and one that is gone
+  does not come back. The window says so on the note. A prototype that picks its page by a
+  property (a `StackLayout`'s `currentIndex`, a `Loader`'s `source`) comes back whole.
 
 ## check.json
 
 ```json
 { "format": "protoboard-check/1",
-  "views": [ { "prototype": "A", "scenario": "parked", "image": "/abs/path/check/A--parked.png", "error": "" } ] }
+  "views": [ { "prototype": "A", "scenario": "parked", "image": "/abs/path/check/A--parked.png", "error": "",
+               "warnings": [ "A.qml:12: TypeError: Cannot read property 'name' of undefined" ] } ],
+  "unanswered": [ "A/low/1" ] }
 ```
 
 One entry per prototype × scenario, scenario by scenario; `error` is everything wrong with
@@ -254,11 +313,17 @@ data answered, animations ended), or after 1.5 s for one that never stops moving
 a guess: content that comes after a quiet pause (a 600 ms loading timer) is caught still
 loading unless the prototype or round sets `settle` to at least that pause.
 
-When round.json itself cannot be opened, `views` is empty and `error` beside it says why.
+`warnings` is what the QML engine warned of in that view, each once: a binding's error, an image
+that is not there. They do not fail the check, since the app's own components may have some, but
+one that names a file of the round is a bug in it.
+
+When round.json itself cannot be opened, `views` is empty and `error` beside it says why; `error`
+is also there when `answers` name notes the round before does not have. `unanswered` lists the
+notes of that round without an answer, when there are any and this one gives `answers`.
 
 ## Exit codes
 
 | Run | 0 | 1 | 2 |
 |---|---|---|---|
-| review (`--protoboard <round>`) | submitted: `another-round` or `build` | the window did not load, round.json could not be opened, or `feedback.json` could not be written on close | closed: `cancelled` |
+| review (`--protoboard <round>`) | submitted: `another-round` or `build` | round.json could not be opened (at once, with no window; the reason is on stdout), the window did not load, or `feedback.json` could not be written on close | closed: `cancelled` |
 | check (`… --protoboard-check`) | round.json was good and every view loaded with good data | anything a view's or the round's `error` names, another check of the round is running, or the window did not load | — |

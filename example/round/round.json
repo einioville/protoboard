@@ -12,6 +12,7 @@
         { "id": "long", "label": "Long title", "description": "A title longer than the tile",
           "properties": { "title": "Battery at the summer cottage", "value": "72", "unit": "%", "warning": false } }
     ],
+    "ranges": { "properties": { "value": { "min": 0, "max": 100 } } },
     "prototypes": [
         { "id": "current", "label": "Current", "baseline": true, "type": "Demo.StatusTile",
           "summary": "The tile as the app has it: amber border and value when low." },

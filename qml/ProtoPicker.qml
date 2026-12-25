@@ -8,6 +8,8 @@ Row {
 
     required property Review review
     property string current
+    // The one on the stage itself, which it cannot be compared with.
+    property string taken
 
     signal picked(string id)
 
@@ -37,6 +39,7 @@ Row {
             implicitHeight: 28
             hoverEnabled: true
             focusPolicy: Qt.NoFocus
+            enabled: modelData.id !== picker.taken
             onClicked: picker.picked(modelData.id)
 
             ToolTip.visible: hovered
@@ -51,7 +54,7 @@ Row {
             contentItem: Text {
                 id: text
                 text: letter.modelData.baseline ? qsTr("Current") : picker.review.letter(letter.modelData.id)
-                color: letter.chosen ? Style.window : Style.text
+                color: !letter.enabled ? Style.off : letter.chosen ? Style.window : Style.text
                 font.pixelSize: Style.smallFont + 1
                 font.weight: Font.DemiBold
                 horizontalAlignment: Text.AlignHCenter

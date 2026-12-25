@@ -16,6 +16,9 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <optional>
+
+class QQmlEngine;
 
 namespace protoboard {
 
@@ -43,6 +46,15 @@ class Session : public QObject {
     // "" when there was none or it was restored whole.
     Q_PROPERTY(QString draftNotice READ draftNotice CONSTANT)
     Q_PROPERTY(bool checking READ checking CONSTANT)
+    // What became of the notes of the round before, as round.json's `answers` say, one entry per
+    // answer in that order and then one per note without any (looked up in the feedback.json of
+    // ../round-<n-1>/, when it is there):
+    // {note, label, said, image, answered, text, in}; `said` and `image` are the note's own.
+    // Empty when the round gives no `answers`.
+    Q_PROPERTY(QVariantList answers READ answers CONSTANT)
+    // What the capture last restored had on show that could not be brought back, or has not and
+    // is still there, by path; empty while all is as it was.
+    Q_PROPERTY(QStringList notRestored READ notRestored NOTIFY notRestoredChanged)
     // Bumped whenever what sources() or sourceErrors() return changes.
     Q_PROPERTY(int sourcesRev READ sourcesRev NOTIFY sourcesChanged)
 
@@ -57,6 +69,8 @@ public:
     QVariantMap draft() const { return m_draft; }
     QString draftNotice() const { return m_draftNotice; }
     bool checking() const { return m_checking; }
+    QVariantList answers() const { return m_answers; }
+    QStringList notRestored() const { return m_notRestored; }
     int sourcesRev() const { return m_sourcesRev; }
 
     // A file of the round, given relative to its folder, as a URL QML can load.
@@ -90,17 +104,36 @@ public:
     Q_INVOKABLE QString saveDraft(const QString &draft);
     // Writes feedback.json and exits the app with `exitCode`. When it cannot be written,
     // a submit (`exitCode` 0) returns why and the app goes on, so the reviewer can try
-    // again; a closed window (2) exits with 1. With a round that could not be opened, it
-    // writes nothing and exits with 1. Once written, the images and captures of notes no
-    // longer there are removed.
+    // again; a closed window (2) exits with 1. Once written, the images and captures of notes
+    // no longer there are removed.
     Q_INVOKABLE QString finish(const QVariantMap &feedback, int exitCode);
 
     // Where a check's render of one view goes: check/<name>.png.
     Q_INVOKABLE QString checkPath(const QString &name) const;
-    // Writes check.json from `views` (each {prototype, scenario, image, error}), prints a
-    // line per view, and exits the app: 0 when round.json was good and every view is
-    // without error, 1 otherwise.
+    // Writes check.json from `views` (each {prototype, scenario, image, error}), with what was
+    // warned of in each, prints a line per view, and exits the app: 0 when round.json was good
+    // and every view is without error, 1 otherwise. A warning alone does not fail a check: the
+    // host's own components may have some.
     Q_INVOKABLE void finishCheck(const QVariantList &views);
+
+    // Collects what the engine warns of from here on, for a check to say which view it came from.
+    void watch(QQmlEngine *engine);
+    // The view a check shows from here on: what a warning is of when its object does not say.
+    Q_INVOKABLE void showing(const QString &prototype, const QString &scenario);
+
+    // Whether `focused`, an item with the keyboard, is in a prototype and would take a letter
+    // or a digit: what handles keys in QML, itself or around it, does, and a button that was
+    // merely clicked does not.
+    Q_INVOKABLE bool takesKeys(QObject *focused) const;
+
+    // Ends a run whose round could not be opened, without a window: says why on stdout, and
+    // for a check in check.json too.
+    void refuse();
+
+    // The size to open the review window at: the reviewer's last, else `preferred`, never
+    // larger than the screen has room for. A check always gets `preferred`.
+    Q_INVOKABLE QSize windowSize(const QSize &preferred) const;
+    Q_INVOKABLE void keepWindowSize(const QSize &size) const;
 
     // Whether `value` can go into property `name` of `object` (a prototype's root):
     // {error, value}, `error` saying why not (no such property, read-only, or the value
@@ -110,13 +143,19 @@ public:
     // Feeds the host's sources the data of scenario `id`; nothing when it is already fed.
     Q_INVOKABLE void showScenario(const QString &id);
     // What scenario `id` feeds, one entry per source in name order:
-    // {name, kind, pulled, origin, summary, error}.
+    // {name, kind, pulled, origin, summary, error, fields}, `fields` the fields of a record as
+    // the round gives them, each {name, value}.
     Q_INVOKABLE QVariantList sources(const QString &id) const;
+    // The reviewer's own scenario, "custom", beside the round's, which stay as they are: the
+    // data of scenario `from`, but for `changes` to the fields of its records, {<source>:
+    // {<field>: value}}. Applied at once when it is on show.
+    Q_INVOKABLE void customise(const QString &from, const QVariantMap &changes);
     // The data errors of scenario `id`, one per line; "" when there are none.
     Q_INVOKABLE QString sourceErrors(const QString &id) const;
 
 signals:
     void sourcesChanged();
+    void notRestoredChanged();
 
 private:
     // "" when written, else why not.
@@ -134,6 +173,10 @@ private:
     // live process holds it (it is `busy`), or it cannot be created.
     QString lock(const char *file, const QString &busy);
     void resolveSources(const QJsonObject &round);
+    void resolveAnswers(const QJsonObject &round);
+    void setNotRestored(const QStringList &paths);
+    // Empties every source and feeds those of the scenario on show.
+    void feed();
     void apply(SourceAdapter *adapter, ResolvedSource *source);
     void requested(SourceAdapter *adapter);
     ResolvedSource *fed(const QString &scenarioId, const QString &name);
@@ -149,14 +192,24 @@ private:
     UiState m_state;
     QPair<QString, QJsonObject> m_captured;  // the capture not yet written, by name
 
+    QStringList m_notRestored;
+    QVariantList m_answers;
+    QStringList m_unknownAnswers;  // notes answered that the round before does not have
+
+    std::optional<ScenarioData> m_data;
     QList<QPointer<SourceAdapter>> m_adapters;  // in name order
     QHash<QString, QPointer<SourceAdapter>> m_byName;
-    QHash<QString, QList<ResolvedSource>> m_fed;  // by scenario id
+    QHash<QString, QList<ResolvedSource>> m_fed;  // by scenario id, the reviewer's own too
+    QString m_customFrom;  // the scenario that one started from
     QString m_active;
     bool m_activated = false;
     SourceAdapter *m_applying = nullptr;
     QSet<SourceAdapter *> m_replying;
     int m_sourcesRev = 0;
+
+    QPair<QString, QString> m_showing;  // the view a check shows, as {prototype, scenario}
+    // What was warned of in each view, each once: "A.qml:12: TypeError: …".
+    QHash<QPair<QString, QString>, QStringList> m_warnings;
 };
 
 }  // namespace protoboard

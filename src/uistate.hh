@@ -33,6 +33,12 @@ public:
     void again();
     void forget();
 
+signals:
+    // Restoring is done, but for these: what was on show then and is not there now, and what is
+    // on show now and was not there then, by path (a page pushed on a StackView, a row of a
+    // ListModel). No property says how to make them, so the prototype is not quite as it was.
+    void restored(const QStringList &missing);
+
 private:
     void follow();
 

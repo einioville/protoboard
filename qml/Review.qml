@@ -19,7 +19,6 @@ QtObject {
     property string protoId: prototypes.length > 0 ? prototypes[0].id : ""
     property string scenarioId: scenarios[0].id
     readonly property var proto: prototypes.find(p => p.id === protoId) || {}
-    readonly property var scenario: scenarios.find(s => s.id === scenarioId) || {}
     readonly property string viewKey: store.key(protoId, scenarioId)
 
     // "use" passes input to the component; "draw", "pin" and "erase" annotate it.
@@ -29,10 +28,83 @@ QtObject {
     readonly property color pen: Style.pens[penIndex]
     property bool thick: false
     readonly property real penWidth: thick ? Style.thickPen : Style.thinPen
-    property bool fit: true
 
+    // How large the stage shows a prototype: this many times its real size, or 0 to fit it to
+    // the stage, never larger than it is.
+    property real zoom: 0
+    readonly property real largestZoom: 4
+    // The point of the canvas, from its middle, in the middle of the stage; a stage keeps it
+    // within what there is to see.
+    property point pan: Qt.point(0, 0)
+    // Space is held: a drag moves the canvas, whatever the tool.
+    property bool panning: false
+    onZoomChanged: if (zoom === 0) pan = Qt.point(0, 0)
+    // The prototype has the keyboard, so the window leaves it its plain keys.
+    property bool keysInPrototype: false
+
+    readonly property bool canCompare: prototypes.length > 1
     property bool comparing: false
+    // Never the one on the stage (select() swaps the two).
     property string compareId: ""
+
+    // The reviewer's own scenario, a state beside the round's, which stay as the agent wrote
+    // them: {from, adjusted}, the scenario it started from ("" before its first use) and the
+    // values given since, {properties: {<name>: value}, sources: {<source>: {<field>: value}}}.
+    // There is one, for every prototype alike, when some scenario has a value to change.
+    readonly property string customId: "custom"
+    readonly property var custom: store.custom
+    readonly property bool isCustom: scenarioId === customId
+    readonly property int adjustedCount: countAdjusted(custom.adjusted)
+    readonly property bool canCustomise: scenarios.some(s => Object.keys(s.properties || {}).length > 0
+                                                            || session.sources(s.id).some(e => e.fields.length > 0))
+    // The scenarios to look at: the round's, then that one.
+    readonly property var states: canCustomise ? scenarios.concat([{ id: customId, label: qsTr("Custom") }]) : scenarios
+    readonly property var scenario: states.find(s => s.id === scenarioId) || {}
+
+    // The next three are of `scenarioId` and `custom` alone, not of each other, so a switch
+    // works each out once, never from half of the one before.
+    // The round's scenario on show, or the one the reviewer's own started from.
+    readonly property var base: scenarios.find(s => s.id === (scenarioId === customId ? custom.from : scenarioId)) || {}
+    // The scenario's `properties`, with the reviewer's values in their own.
+    readonly property var properties: {
+        const mine = scenarioId === customId
+        const own = (scenarios.find(s => s.id === (mine ? custom.from : scenarioId)) || {}).properties || {}
+        const values = Object.assign({}, own)
+        for (const name in mine ? custom.adjusted.properties : {}) {
+            if (name in own)
+                values[name] = custom.adjusted.properties[name]
+        }
+        return values
+    }
+    // Changes with whatever the stage shows other data for, "<scenario>|<the round's scenario>".
+    readonly property string dataKey: scenarioId + "|" + (scenarioId === customId ? custom.from : scenarioId)
+
+    // The panel under the stage with the data of the scenario on show: there to look at for the
+    // round's, so folded until asked for, and what the reviewer's own is about.
+    property bool dataOpen: false
+    property bool customOpen: true
+    readonly property bool hasData: Object.keys(base.properties || {}).length > 0
+                                    || (base.id !== undefined && session.sources(base.id).length > 0)
+    readonly property bool panelOpen: hasData && (isCustom ? customOpen : dataOpen)
+    function togglePanel() {
+        if (isCustom)
+            customOpen = !customOpen
+        else
+            dataOpen = !dataOpen
+    }
+
+    // The prototypes kept, in round order, and how much was said about all of them.
+    readonly property var kept: {
+        store.protoRev
+        return prototypes.filter(p => store.proto(p.id).selected)
+    }
+    readonly property int noteTotal: {
+        store.rev
+        store.protoRev
+        return prototypes.reduce((sum, p) => sum + store.noteCount(p.id), 0)
+    }
+    // Asks whether a closed window is to end the review.
+    property bool leaving: false
 
     // The stage the notes are made on; the layout sets it.
     property Item stage
@@ -109,7 +181,7 @@ QtObject {
     // Side by side with the current version, or with the next prototype when the
     // current version is the one on the stage.
     function toggleCompare() {
-        comparing = !comparing
+        comparing = !comparing && canCompare
         if (comparing && (compareId === "" || compareId === protoId)) {
             const baseline = prototypes.find(p => p.baseline && p.id !== protoId)
             compareId = baseline ? baseline.id
@@ -133,18 +205,113 @@ QtObject {
             show(prototypes[(i + by + prototypes.length) % prototypes.length].id, scenarioId)
     }
     function stepScenario(by) {
-        const i = scenarios.findIndex(s => s.id === scenarioId)
+        const i = states.findIndex(s => s.id === scenarioId)
         if (i >= 0)
-            show(protoId, scenarios[(i + by + scenarios.length) % scenarios.length].id)
+            show(protoId, states[(i + by + states.length) % states.length].id)
     }
-    // The prototype side by side, stepped like the one on the stage.
+    // The prototype side by side, stepped like the one on the stage, which it passes over.
     function stepCompare(by) {
-        if (!comparing || prototypes.length === 0)
+        if (!comparing)
             return
-        const i = Math.max(0, protoIndex(compareId))
-        compareId = prototypes[(i + by + prototypes.length) % prototypes.length].id
+        const others = prototypes.filter(p => p.id !== protoId)
+        const i = others.findIndex(p => p.id === compareId)
+        compareId = others[(i + by + others.length) % others.length].id
     }
-    signal dataToggled()
+
+    // The value the scenario on show has for `name`: a field of `source`, or a property when that
+    // is "". `own` is the round's.
+    function valueOf(source, name, own) {
+        const values = !isCustom ? {} : (source ? custom.adjusted.sources[source] : custom.adjusted.properties) || {}
+        return name in values ? values[name] : own
+    }
+    // Gives the reviewer's own scenario another; the round's, or none, takes it back.
+    function adjust(source, name, own, value) {
+        if (busy || !isCustom)
+            return
+        // A note on show is of the data as it was: from here on it is another.
+        if (store.shown)
+            useNote()
+        const next = JSON.parse(JSON.stringify(custom.adjusted))
+        const values = source ? (next.sources[source] = next.sources[source] || {}) : next.properties
+        if (value === undefined || JSON.stringify(value) === JSON.stringify(own))
+            delete values[name]
+        else
+            values[name] = value
+        if (source && Object.keys(values).length === 0)
+            delete next.sources[source]
+        setCustom(custom.from, next)
+    }
+    // Makes the reviewer's own scenario that of `from` with the values `adjusted`, or with none.
+    // Returns whether it was another.
+    function setCustom(from, adjusted) {
+        const next = JSON.parse(JSON.stringify({ from: from, adjusted: {
+            properties: (adjusted || {}).properties || {}, sources: (adjusted || {}).sources || {} } }))
+        if (JSON.stringify(next) === JSON.stringify(custom))
+            return false
+        session.customise(from, next.adjusted.sources)
+        store.setCustom(next)
+        return true
+    }
+    // Goes to it from one of the round's, starting anew from that one; when it had started from
+    // there already, as it was left.
+    function customiseFrom(from) {
+        if (busy)
+            return
+        if (custom.from !== from)
+            setCustom(from)
+        customOpen = true
+        show(protoId, customId)
+    }
+    // Starts it from another of the round's, keeping the values given, but for those the other
+    // has already, or has no place for.
+    function startFrom(from) {
+        if (busy || from === custom.from)
+            return
+        if (store.shown)
+            useNote()
+        const kept = (values, theirs) => {
+            const result = {}
+            for (const name in values) {
+                if (name in theirs && typeof values[name] === typeof theirs[name]
+                    && JSON.stringify(values[name]) !== JSON.stringify(theirs[name]))
+                    result[name] = values[name]
+            }
+            return result
+        }
+        const next = { properties: kept(custom.adjusted.properties, (scenarios.find(s => s.id === from) || {}).properties || {}),
+                       sources: {} }
+        for (const source of session.sources(from)) {
+            const theirs = {}
+            for (const field of source.fields)
+                theirs[field.name] = field.value
+            const fields = kept(custom.adjusted.sources[source.name] || {}, theirs)
+            if (Object.keys(fields).length > 0)
+                next.sources[source.name] = fields
+        }
+        setCustom(from, next)
+    }
+    function resetCustom() {
+        if (busy)
+            return
+        if (store.shown)
+            useNote()
+        setCustom(custom.from)
+    }
+    function countAdjusted(values) {
+        return Object.keys(values.properties).length
+            + Object.values(values.sources).reduce((sum, fields) => sum + Object.keys(fields).length, 0)
+    }
+    // Hands the data as it is now to the agent, as a scenario of the next round.
+    function saveScenario(label) { store.addScenario(label, custom) }
+    // Shows data saved so again.
+    function showSaved(saved) {
+        if (busy)
+            return
+        hideNote()
+        setCustom(saved.from, saved.adjusted)
+        show(protoId, customId)
+    }
+
     function toggleKeep() {
         if (protoId !== "")
             store.setSelected(protoId, !store.proto(protoId).selected)
@@ -156,12 +323,13 @@ QtObject {
         return Qt.size(proto.width || canvas.width || 400, proto.height || canvas.height || 300)
     }
 
-    // What a new note is made on, by name: what the stage shows at this moment. That is the
-    // picture of the note on show if there is one, else the prototype, captured now.
+    // What a new note is made on: what the stage shows at this moment. That is the picture of
+    // the note on show if there is one, else the prototype, captured now. {capture} by name, and
+    // on the reviewer's own scenario {from, adjusted}, its data then.
     function capture() {
         taking = pictured || stage.capture(store.imageName(viewKey))
         store.hide()
-        return taking
+        return Object.assign({ capture: taking }, isCustom ? JSON.parse(JSON.stringify(custom)) : {})
     }
     // The note is made, or given up.
     function captured() {
@@ -169,13 +337,42 @@ QtObject {
         stage.keepCapture()
     }
 
-    // Opens a note of the view on the stage: its marks, over the prototype as it was when
-    // they were made. The prototype itself is put back into that state behind its picture.
-    function showNote(n) {
-        if (busy || store.isShown(viewKey, n))
+    // Opens a note on the stage, going to its view first: its marks, over the prototype as it
+    // was when they were made. The prototype itself is put back into that state behind its
+    // picture, with the data the note was made on.
+    function showNote(key, n) {
+        const note = store.find(key, n)
+        if (busy || !note || store.isShown(key, n))
             return
-        store.show(viewKey, n)
+        const view = key.split("|")
+        if (view[1] === customId)
+            setCustom(note.from, note.adjusted)
+        if (key !== viewKey)
+            select(view[0], view[1])
+        store.show(key, n)
         session.restoreCapture(stage.element, pictured)
+    }
+    // Takes back the last change to the notes, or makes it again, and shows where it was.
+    // `typing`: the note's field keeps the keyboard.
+    function undo(typing) { if (!busy) follow(() => store.undo(), typing) }
+    function redo(typing) { if (!busy) follow(() => store.redo(), typing) }
+    function follow(change, typing) {
+        const before = pictured
+        const at = change()
+        if (!at)
+            return
+        if (at.n === 0) {
+            hideNote()
+            if (at.key !== viewKey)
+                show(at.key.split("|")[0], at.key.split("|")[1])
+        } else if (at.key === viewKey && store.isShown(at.key, at.n) && pictured === before) {
+            store.show(at.key, at.n)
+        } else {
+            store.hide()
+            showNote(at.key, at.n)
+        }
+        if (typing && at.n > 0)
+            store.requestFocus(at.key, at.n)
     }
     function hideNote() {
         taking = ""
@@ -192,9 +389,18 @@ QtObject {
     // prototype, the setup file) reads that scenario's data from its start.
     function select(nextProto, nextScenario) {
         hideNote()
+        if (nextScenario === customId) {
+            // Its first use starts from the scenario it was gone to from.
+            if (custom.from === "")
+                setCustom(scenarioId)
+            session.customise(custom.from, custom.adjusted.sources)
+        }
         if (nextScenario !== scenarioId)
             session.showScenario(nextScenario)
         scenarioId = nextScenario
+        // The one side by side takes the place it leaves, so the two are never the same.
+        if (nextProto === compareId)
+            compareId = protoId
         protoId = nextProto
     }
 
@@ -242,10 +448,13 @@ QtObject {
                     picture()
                 })
             }
-            if (k === viewKey) {
+            const parts = k.split("|")
+            // One on the reviewer's own scenario, with the data it was made on, too.
+            const made = parts[1] === customId ? store.notes(k).find(note => !store.hasCapture(note)) : null
+            const moved = made !== null && setCustom(made.from, made.adjusted)
+            if (k === viewKey && !moved) {
                 take()
             } else {
-                const parts = k.split("|")
                 select(parts[0], parts[1])
                 settle.start(take, 1000, settleFor(parts[0]))
             }
@@ -301,12 +510,9 @@ QtObject {
     // A closed window: what was said so far reaches the agent, marked cancelled, with an
     // image of each note. The window stays until then (ReviewWindow defers the close).
     function cancel() {
+        leaving = false
         if (session.checking) {
             Qt.exit(1)
-            return
-        }
-        if (session.error.length > 0) {
-            session.finish({}, 1)
             return
         }
         closing = true
@@ -325,8 +531,6 @@ QtObject {
             for (const p of prototypes)
                 queue.push([p.id, s.id])
         }
-        if (session.error.length > 0)
-            queue.length = 0
         const total = queue.length
         const views = []
         const next = () => {
@@ -338,6 +542,7 @@ QtObject {
             }
             const view = queue.shift()
             busyText = qsTr("Checking %1 / %2").arg(total - queue.length).arg(total)
+            session.showing(view[0], view[1])
             select(view[0], view[1])
             settle.start(() => {
                 const path = session.checkPath(store.imageName(store.key(view[0], view[1])))

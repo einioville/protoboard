@@ -6,7 +6,7 @@ your own app**, and you keep the ones worth pursuing, draw on them, pin numbered
 comment. Your answer goes back to the agent as files, and it makes another round or builds
 the one you chose.
 
-![The review window: two prototypes side by side, a note on show, the notes in the sheet on the right](docs/review-window.png)
+![The review window: two prototypes side by side in the Custom scenario, its values under them, the notes in the sheet on the right](docs/review-window.png)
 
 ## How a round goes
 
@@ -18,20 +18,31 @@ the one you chose.
 3. It checks the round offscreen: every prototype in every scenario rendered to an image it
    looks at itself, so you never get one that fails to load.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
-   (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them
-   up. Each drawing and pin becomes a numbered note with its own text, made on the prototype
+   (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them up.
+   **Custom**, beside the agent's scenarios, is yours: it starts from any of them, and you give
+   its values as you like, in every prototype at once; the agent's stay as they are. Each drawing and pin becomes a numbered note with its own text, made on the prototype
    as it was at that moment: a turned 3D scene, an open page. The stage shows a note only
    while you make it; click it in the sheet to bring it back, with the prototype in that
    state, and go on from there by using it.
 5. **Another round** or **Build it** writes `feedback.json` and an image of every note, closes
-   the window, and wakes the agent. Closing the window counts as cancelled; your notes so far
-   still reach it, images and all, and reopening the round restores them.
+   the window, and wakes the agent. Closing the window asks first, then counts as cancelled; your
+   notes so far still reach it, images and all, and reopening the round restores them.
+
+**What the next round has in it.** Keep decides: *Another round* brings a new version of each
+prototype you kept, changed as your notes say, next to the current one. Those you did not keep
+are dropped, though the agent reads your notes on them too. Keep none, and you get all-new
+prototypes made from your notes. The window says under the button what it would do right now, and
+the next round lists what became of each of your notes.
 
 In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
 through the scenarios, **1**–**4** pick use, draw, pin and erase, **K** keeps the prototype on
 the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
-which), **D** opens the data the scenario feeds, **Enter** finishes a note, **Ctrl+Z** undoes
-the last mark of the note on show, and **Tab** reaches Keep and the two ways out.
+which), **D** opens or folds the scenario's data, **Enter** finishes a note, **Ctrl+Z** and
+**Ctrl+Shift+Z** undo and redo changes to the notes, **Ctrl** and the wheel zoom (**Ctrl+0**
+fits, **Ctrl+1** is the real size), **Space** or the middle button and a drag move about, and
+**Tab** reaches Keep and the two ways out. **?** or **F1** lists them all. A part of the
+prototype that takes keys itself (a keypad, a list with type-ahead) gets the plain ones while it
+has the focus; **Esc** takes them back.
 
 The file formats are in [skills/protoboard/formats.md](skills/protoboard/formats.md).
 
@@ -153,9 +164,11 @@ build/example/protoboard_example --protoboard example/graph-round
 **Checking a round** without a window: `--protoboard-check` renders every prototype in every
 scenario into `<round>/check/`, each once it has stopped changing, and exits non-zero if
 round.json is malformed, one failed to load, or a scenario's data, setup or properties were
-bad. Run it offscreen
+bad. `check.json` also has what the QML engine warned of in each view. Run it offscreen
 on the GPU renderer, or shader effects drop out:
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi <app> --protoboard <round> --protoboard-check`.
+That still needs a display to get its graphics from: with none (CI, SSH, a cloud session) it
+aborts with exit code 134, and `xvfb-run -a` in front of it gives it one.
 
 ## Working on protoboard
 

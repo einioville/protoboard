@@ -22,6 +22,11 @@ struct ResolvedSource {
     QString where;    // the source in round.json, as a JSON pointer
     QVariant value;   // what apply() gets; invalid when `error` is set
     QString error;    // the whole diagnostic line, "" when the data resolved
+    // A record's fields as the round gives them, a time still as {"$time": "-5m"}: what the
+    // reviewer can change in a scenario of their own. Empty for the other kinds.
+    QJsonObject record;
+    // The fields the reviewer gave another value, with that value; `value` has them in it.
+    QJsonObject adjusted;
     // Why the host's adapter refused the value the last time it was applied, as a whole
     // diagnostic line; "" when it took it (or it was not applied yet).
     QString applyError;
@@ -43,6 +48,11 @@ public:
     // that is not an object gives one entry named "<sources>" carrying the error.
     QList<ResolvedSource> resolve(int index, const QJsonObject &scenario) const;
 
+    // Gives fields of the record `source` other values, written as round.json would have them;
+    // a field not in `changes` has the round's own again. What the record has no field for, or
+    // cannot be read, is left out. Returns whether that changed `source`.
+    bool adjust(ResolvedSource *source, const QJsonObject &changes) const;
+
     // Where `$use` looks for a round in `roundDir`: its own data/ folder, then
     // $PROTOBOARD_DATA when set, else the nearest .protoboard/data/ in a folder above it.
     static QStringList libraryDirs(const QDir &roundDir);
@@ -57,6 +67,12 @@ public:
         QJsonValue value;
         QString error;
     };
+    // A data entry `$use`d without changes, resolved.
+    struct Entry {
+        QVariant value;
+        QString summary;
+        QJsonObject record;
+    };
 
 private:
     QDir m_roundDir;
@@ -67,7 +83,7 @@ private:
     mutable QHash<QString, ParsedFile> m_files;
     // By kind and absolute path: an entry `$use`d without changes, resolved once, so the
     // scenarios that use it share one value.
-    mutable QHash<QString, std::pair<QVariant, QString>> m_entries;
+    mutable QHash<QString, Entry> m_entries;
 };
 
 }  // namespace protoboard

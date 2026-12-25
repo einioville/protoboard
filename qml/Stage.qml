@@ -1,8 +1,8 @@
 import QtQuick
 import "Style.js" as Style
 
-// One prototype in the current scenario, at its real size or scaled down to fit, with the
-// note on show over it: its marks, on the picture of what they were made on. Each prototype
+// One prototype in the current scenario, scaled down to fit or as large as the reviewer has
+// zoomed, with the note on show over it: its marks, on the picture of what they were made on. Each prototype
 // is built the first time it is shown and then kept, so going back to one is instant and
 // keeps its state.
 Item {
@@ -21,7 +21,27 @@ Item {
     readonly property real padding: 28
     readonly property real fitScale: Math.min(1, (width - 2 * padding) / canvasWidth,
                                               (height - 2 * padding - 22) / canvasHeight)
-    readonly property real shownScale: review.fit ? Math.max(0.1, fitScale) : 1
+    readonly property real shownScale: review.zoom > 0 ? review.zoom : Math.max(0.1, fitScale)
+    // How far the canvas is off the middle of the stage: only while it does not all fit, and no
+    // further than its edge.
+    readonly property point offset: offsetFor(review.pan, shownScale)
+    function offsetFor(pan, scale) {
+        const reach = (canvas, room) => Math.max(0, (canvas * scale + 2 * padding - room) / 2)
+        const within = (value, most) => Math.max(-most, Math.min(most, value))
+        return Qt.point(within(-pan.x * scale, reach(canvasWidth, width)),
+                        within(-pan.y * scale, reach(canvasHeight, height - 22)))
+    }
+    function panBy(dx, dy) {
+        review.pan = Qt.point(-(offset.x + dx) / shownScale, -(offset.y + dy) / shownScale)
+    }
+    // Zooms by `factor`, keeping what is at (x, y) of the stage where it is.
+    function zoomBy(factor, x, y) {
+        const scale = Math.max(0.1, Math.min(review.largestZoom, shownScale * factor))
+        const fromMiddle = Qt.point(x - width / 2, y - height / 2 + 11)
+        const at = Qt.point((fromMiddle.x - offset.x) / shownScale, (fromMiddle.y - offset.y) / shownScale)
+        review.zoom = scale
+        review.pan = Qt.point(at.x - fromMiddle.x / scale, at.y - fromMiddle.y / scale)
+    }
     readonly property string viewKey: review.store.key(protoId, review.scenarioId)
 
     // Why the backdrop and the scenario's setup file did not load, "" when they did.
@@ -50,13 +70,15 @@ Item {
             return ""
         taken = shot
         takenUrl = ""
+        // Zoomed in, as sharp as the prototype it covers, within some 8 million pixels.
+        const sharp = Math.max(1, Math.min(shownScale, Math.sqrt(8e6 / (canvasWidth * canvasHeight))))
         content.grabToImage(result => {
             shot.result = result
             if (taken === shot)
                 takenUrl = result.url
             if (shot.kept)
                 savePicture(shot)
-        })
+        }, Qt.size(Math.round(canvasWidth * sharp), Math.round(canvasHeight * sharp)))
         return shot.name
     }
     function keepCapture() {
@@ -149,15 +171,18 @@ Item {
         id: frame
 
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: -11
+        anchors.horizontalCenterOffset: stage.offset.x
+        anchors.verticalCenterOffset: stage.offset.y - 11
         width: stage.canvasWidth
         height: stage.canvasHeight
         scale: stage.shownScale
 
-        // What a capture's picture is of: the prototype and what it sits on.
+        // What a capture's picture is of: the prototype and what it sits on. Cut at the canvas,
+        // as a picture is, so the reviewer sees no more of it than the agent will.
         Item {
             id: content
             anchors.fill: parent
+            clip: true
 
             Rectangle {
                 anchors.fill: parent
@@ -176,12 +201,12 @@ Item {
             // The scenario's setup file, made anew on every switch of scenario (after the
             // session has fed the new scenario's sources), even when two scenarios share it.
             Repeater {
-                model: stage.ownsScenario ? [stage.review.scenarioId] : []
+                model: stage.ownsScenario ? [stage.review.dataKey] : []
                 onItemAdded: (index, item) => stage.setup = item
 
                 Loader {
                     required property string modelData
-                    readonly property string file: (stage.review.scenarios.find(s => s.id === modelData) || {}).setup || ""
+                    readonly property string file: (stage.review.scenarios.find(s => s.id === modelData.split("|")[1]) || {}).setup || ""
                     property string error: ""
 
                     active: file.length > 0
@@ -216,13 +241,13 @@ Item {
                     // A Binding per property any scenario set on this prototype, by name.
                     property var overrides: new Map()
 
-                    // Sets the scenario's `properties` on the prototype's root, and puts back
-                    // those an earlier scenario set and this one does not.
+                    // Sets the scenario's `properties` (Review.properties) on the prototype's root, and puts back those an earlier scenario set and this one
+                    // does not.
                     function applyProperties() {
                         const item = loader.item
                         if (!item)
                             return
-                        const properties = stage.review.scenario.properties || {}
+                        const properties = stage.review.properties
                         const names = Object.keys(properties)
                         for (const [name, binding] of overrides) {
                             if (!names.includes(name))
@@ -255,6 +280,9 @@ Item {
                         propertyError = problems.map(p => qsTr("scenario \"%1\" properties: %2").arg(stage.review.scenarioId).arg(p)).join("\n")
                     }
 
+                    // How the session tells which prototype a warning came from, and the window
+                    // that one has the keyboard.
+                    objectName: "protoboard-prototype:" + modelData.id
                     anchors.fill: parent
                     visible: current
                     onCurrentChanged: {
@@ -267,7 +295,7 @@ Item {
 
                     Connections {
                         target: stage.review
-                        function onScenarioChanged() { slot.applyProperties() }
+                        function onPropertiesChanged() { slot.applyProperties() }
                     }
 
                     Loader {
@@ -293,7 +321,7 @@ Item {
                     Binding {
                         target: loader.item
                         property: "scenario"
-                        value: stage.review.scenario.data || ({})
+                        value: stage.review.base.data || ({})
                         when: slot.takesScenario && loader.status === Loader.Ready
                     }
 
@@ -336,6 +364,65 @@ Item {
             visible: stage.annotatable
             review: stage.review
             viewKey: stage.viewKey
+            viewScale: stage.shownScale
+        }
+    }
+
+    // Moving about, over everything: Ctrl and the wheel, the middle button, or Space and a drag.
+    // Every other press goes through.
+    Item {
+        anchors.fill: parent
+
+        WheelHandler {
+            acceptedModifiers: Qt.ControlModifier
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: event => stage.zoomBy(Math.pow(2, event.angleDelta.y / 480), event.x, event.y)
+        }
+        HoverHandler {
+            enabled: stage.review.panning
+            cursorShape: mover.pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+        }
+        MouseArea {
+            id: mover
+
+            property point last
+
+            anchors.fill: parent
+            acceptedButtons: stage.review.panning ? Qt.LeftButton | Qt.MiddleButton : Qt.MiddleButton
+            preventStealing: true
+            onPressed: mouse => last = Qt.point(mouse.x, mouse.y)
+            onPositionChanged: mouse => {
+                stage.panBy(mouse.x - last.x, mouse.y - last.y)
+                last = Qt.point(mouse.x, mouse.y)
+            }
+        }
+    }
+
+    // What a press would not do, or why a key does nothing, while that is so.
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 8
+        visible: hint.text.length > 0
+        width: Math.min(parent.width - 24, hint.implicitWidth + 24)
+        height: hint.height + 14
+        radius: Style.smallRadius
+        color: Style.raised
+        border.color: Style.line
+
+        Text {
+            id: hint
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, stage.width - 48)
+            text: !stage.annotatable ? ""
+                : stage.review.mode === "erase" && !stage.review.store.shown
+                    ? qsTr("The eraser works on the note on show. Open a note from the list first.")
+                : stage.review.keysInPrototype
+                    ? qsTr("The prototype has the keyboard. Esc takes it back.") : ""
+            color: Style.text
+            font.pixelSize: Style.smallFont + 1
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
         }
     }
 
