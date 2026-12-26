@@ -187,6 +187,13 @@ Item {
         }
         tools.evaluate("JSON.stringify(__protoboard.capture())", text => done(text || ""))
     }
+    // `done` gets the elements at (x, y), from the innermost out (Stage.elementsAt()).
+    function elementsAt(x, y, done) {
+        if (tools.status !== WebSocket.Open || fault !== "" || loading)
+            done([])
+        else
+            tools.evaluate("__protoboard.at(" + x + ", " + y + ")", elements => done(elements || []))
+    }
     // Puts the page back into `state`, once it is there; `done` gets what could not be.
     function restore(state, done) {
         pending = state === "" ? null : { state: state, there: false, done: done }

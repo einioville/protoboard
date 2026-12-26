@@ -21,13 +21,40 @@ QtObject {
     readonly property var proto: prototypes.find(p => p.id === protoId) || {}
     readonly property string viewKey: store.key(protoId, scenarioId)
 
-    // "use" passes input to the component; "draw", "pin" and "erase" annotate it.
+    // "use" passes input to the component; "draw", "pin", "pick" and "erase" annotate it.
     property string mode: "use"
-    onModeChanged: if (mode === "use") hideNote()
+    onModeChanged: {
+        pointAt([])
+        if (mode === "use")
+            hideNote()
+    }
     property int penIndex: 0
     readonly property color pen: Style.pens[penIndex]
     property bool thick: false
     readonly property real penWidth: thick ? Style.thickPen : Style.thinPen
+
+    // With "pick", the element under the pointer and then what it is in, from the innermost out
+    // (Session::elementsAt()), and which of them a press takes: the innermost, until the reviewer
+    // steps out.
+    property var under: []
+    property int underAt: 0
+    readonly property var pointed: under[underAt] || null
+    // The path of the one stepped out to, null when it is none.
+    readonly property var steppedTo: underAt > 0 && pointed ? pointed.path : null
+    // The pointer is where `elements` are. The one stepped out to stays while it is over that.
+    function pointAt(elements, held = steppedTo) {
+        // Two of the same size look the same: the inner one is what is seen there.
+        const next = elements.filter((e, i) => i === 0 || e.box.some((v, j) => Math.abs(v - elements[i - 1].box[j]) > 0.5))
+        underAt = 0
+        under = next
+        if (held !== null)
+            underAt = Math.max(0, next.findIndex(e => e.path === held))
+    }
+    function stepOut(by) { underAt = Math.max(0, Math.min(under.length - 1, underAt + by)) }
+    // An element in words: "Text value “72”".
+    function elementName(element) {
+        return [element.type, element.id, element.text && "“" + element.text.slice(0, 40) + "”"].filter(Boolean).join(" ")
+    }
 
     // How large the stage shows a prototype: this many times its real size, or 0 to fit it to
     // the stage, never larger than it is.
@@ -431,6 +458,7 @@ QtObject {
     // prototype, the setup file) reads that scenario's data from its start.
     function select(nextProto, nextScenario) {
         hideNote()
+        pointAt([])
         if (nextScenario === customId) {
             // Its first use starts from the scenario it was gone to from.
             if (custom.from === "")

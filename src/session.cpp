@@ -543,6 +543,10 @@ QString checkDraft(const QJsonObject &draft) {
                     || (note.value(QStringLiteral("from")).isString() && isAdjusted(note.value(QStringLiteral("adjusted")))));
             if (good && kind == QLatin1String("pin")) {
                 good = note.value(QStringLiteral("x")).isDouble() && note.value(QStringLiteral("y")).isDouble();
+            } else if (good && kind == QLatin1String("element")) {
+                const QJsonValue box = note.value(QStringLiteral("box"));
+                good = isNumbers(box) && box.toArray().size() == 4
+                    && note.value(QStringLiteral("element")).toObject().value(QStringLiteral("path")).isString();
             } else if (good && kind == QLatin1String("drawing")) {
                 const QJsonArray strokes = note.value(QStringLiteral("strokes")).toArray();
                 good = !strokes.isEmpty();
@@ -555,7 +559,7 @@ QString checkDraft(const QJsonObject &draft) {
                 good = false;
             }
             if (!good) {
-                return QStringLiteral("a note of view \"%1\" in it is not a pin or a drawing").arg(it.key());
+                return QStringLiteral("a note of view \"%1\" in it is not a pin, an element or a drawing").arg(it.key());
             }
         }
     }
@@ -665,17 +669,19 @@ QVariantMap withoutOrphans(QVariantMap draft, const QJsonObject &round) {
 // What the stage names the item each prototype is in (Stage.qml), with the prototype's id.
 constexpr auto kPrototypeName = "protoboard-prototype:";
 
-// The prototype on the stage `object` belongs to, by id; "" when it is in none.
-QString prototypeOf(const QObject *object) {
-    const QLatin1String prefix(kPrototypeName);
-    while (object) {
-        if (object->objectName().startsWith(prefix)) {
-            return object->objectName().mid(prefix.size());
-        }
+// That item, for an `object` of a prototype on the stage; null for any other.
+const QQuickItem *canvasOf(const QObject *object) {
+    while (object && !object->objectName().startsWith(QLatin1String(kPrototypeName))) {
         const auto *item = qobject_cast<const QQuickItem *>(object);
         object = item && item->parentItem() ? item->parentItem() : object->parent();
     }
-    return {};
+    return qobject_cast<const QQuickItem *>(object);
+}
+
+// The prototype on the stage `object` belongs to, by id; "" when it is in none.
+QString prototypeOf(const QObject *object) {
+    const QQuickItem *canvas = canvasOf(object);
+    return canvas ? canvas->objectName().mid(QLatin1String(kPrototypeName).size()) : QString();
 }
 
 // The reviewer's own settings, the same whichever app the review runs in.
@@ -816,7 +822,20 @@ QString Session::capture(QObject *prototype, const QString &view) {
         name = QStringLiteral("%1--%2").arg(view).arg(i);
     }
     m_captured.insert(name, {UiState::capture(prototype), {}, false});
+    m_taken = name;
+    m_takenElements = Elements(prototype, canvasOf(prototype));
     return name;
+}
+
+QVariantList Session::elementsAt(QObject *prototype, const QString &pictured, qreal x, qreal y) const {
+    const bool taken = !pictured.isEmpty() && pictured == m_taken;
+    return (taken ? m_takenElements : Elements(prototype, canvasOf(prototype))).at({x, y});
+}
+
+QString Session::sourceOf(QObject *prototype, const QString &path) const {
+    const QString source = protoboard::sourceOf(prototype, path);
+    const QString round = m_dir.absolutePath() + QLatin1Char('/');
+    return source.startsWith(round) ? source.mid(round.size()) : source;
 }
 
 // The state of a capture's file, over what was there of it.

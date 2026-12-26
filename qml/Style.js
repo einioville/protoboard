@@ -39,3 +39,21 @@ function pinBadge(x, y, width) {
     var tipTop = y < pinSize
     return { x: tipRight ? x - pinSize : x, y: tipTop ? y : y - pinSize, tipRight: tipRight, tipTop: tipTop }
 }
+
+// The frame round an element whose box is [x, y, width, height]: outside it, so it covers nothing
+// of it, but where the canvas ends. As noteimage.cpp has it, and the badge.
+var elementLine = 2
+function elementFrame(box, width, height) {
+    var x = Math.max(0, box[0] - elementLine), y = Math.max(0, box[1] - elementLine)
+    return { x: x, y: y, width: Math.min(width, box[0] + box[2] + elementLine) - x,
+             height: Math.min(height, box[1] + box[3] + elementLine) - y }
+}
+// Where the badge of such a frame goes, as pinBadge(): over its left end, or under it where the
+// canvas ends, and in it only where that does too.
+function elementBadge(frame, width, height) {
+    var over = frame.y >= pinSize
+    var under = !over && frame.y + frame.height + pinSize <= height
+    var tipRight = frame.x + pinSize > width && frame.x >= pinSize
+    return { x: tipRight ? frame.x - pinSize : frame.x, y: over ? frame.y - pinSize : under ? frame.y + frame.height : frame.y,
+             tipRight: tipRight, tipTop: !over }
+}

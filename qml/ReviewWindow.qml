@@ -100,6 +100,9 @@ ApplicationWindow {
     Shortcut { sequence: "2"; enabled: win.plainKeys; onActivated: win.review.mode = "draw" }
     Shortcut { sequence: "3"; enabled: win.plainKeys; onActivated: win.review.mode = "pin" }
     Shortcut { sequence: "4"; enabled: win.plainKeys; onActivated: win.review.mode = "erase" }
+    Shortcut { sequence: "5"; enabled: win.plainKeys; onActivated: win.review.mode = "pick" }
+    Shortcut { sequence: "Up"; enabled: win.plainKeys && win.review.pointed !== null; onActivated: win.review.stepOut(1) }
+    Shortcut { sequence: "Down"; enabled: win.plainKeys && win.review.pointed !== null; onActivated: win.review.stepOut(-1) }
     Shortcut { sequence: "PgDown"; enabled: win.stepKeys; onActivated: win.review.step(1) }
     Shortcut { sequence: "PgUp"; enabled: win.stepKeys; onActivated: win.review.step(-1) }
     Shortcut { sequence: "Ctrl+PgDown"; onActivated: win.review.stepScenario(1) }

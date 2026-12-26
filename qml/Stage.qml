@@ -104,6 +104,17 @@ Item {
         else if (then)
             then()
     }
+    // Calls `done` with the elements at (x, y) of the canvas, from the innermost out, each
+    // {path, id, type, text, box}: of the picture on show, but for a web page, which says what it
+    // has there now. At once when the prototype is QML.
+    function elementsAt(x, y, done) {
+        if (page)
+            page.elementsAt(x, y, done)
+        else
+            done(review.session.elementsAt(element, review.pictured, x, y))
+    }
+    // Where such an element is written, "" for a web page's.
+    function sourceOf(element) { return page ? "" : review.session.sourceOf(stage.element, element.path) }
     // Puts the prototype back into the state of the capture `name`.
     function restoreCapture(name) {
         review.session.restoreCapture(element, page ? "" : name)
@@ -466,6 +477,9 @@ Item {
             review: stage.review
             viewKey: stage.viewKey
             viewScale: stage.shownScale
+            sight: Qt.rect((stage.canvasWidth - stage.width / stage.shownScale) / 2 - stage.offset.x / stage.shownScale,
+                           (stage.canvasHeight - (stage.height - 22) / stage.shownScale) / 2 - stage.offset.y / stage.shownScale,
+                           stage.width / stage.shownScale, stage.height / stage.shownScale)
         }
     }
 
@@ -518,6 +532,8 @@ Item {
             text: !stage.annotatable ? ""
                 : stage.review.mode === "erase" && !stage.review.store.shown
                     ? qsTr("The eraser works on the note on show. Open a note from the list first.")
+                : stage.review.under.length > 1
+                    ? qsTr("Click to make a note on it. Up takes what it is in, Down goes back.")
                 : stage.review.keysInPrototype
                     ? qsTr("The prototype has the keyboard. Esc takes it back.") : ""
             color: Style.text

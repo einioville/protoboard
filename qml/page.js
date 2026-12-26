@@ -68,6 +68,17 @@
         const alike = element.parentNode ? Array.from(element.parentNode.children).filter(e => e.localName === tag) : []
         return CSS.escape(tag) + (alike.length > 1 ? ":nth-of-type(" + (alike.indexOf(element) + 1) + ")" : "")
     }
+    // The path of what is called `name` in the element at `path`: an id starts anew in its root.
+    const under = (path, name) => name.startsWith("#") ? path.slice(0, path.lastIndexOf(into) + 1 ? path.lastIndexOf(into) + into.length : 0) + name
+                                                       : path + " > " + name
+    function pathOf(element) {
+        if (element === document.body)
+            return "body"
+        const root = element.getRootNode()
+        const name = nameOf(element, root)
+        return element.parentElement ? under(name.startsWith("#") && root === document ? "" : pathOf(element.parentElement), name)
+                                     : pathOf(root.host) + into + name
+    }
     // Calls `visit(element, path)` for every element drawn, those of open shadow roots too.
     function walk(visit) {
         const below = (element, path, root) => {
@@ -79,11 +90,8 @@
                 for (const child of inner.children)
                     below(child, path + into + nameOf(child, inner), inner)
             }
-            for (const child of element.children) {
-                const name = nameOf(child, root)
-                below(child, name.startsWith("#") ? path.slice(0, path.lastIndexOf(into) + 1 ? path.lastIndexOf(into) + into.length : 0) + name
-                                                  : path + " > " + name, root)
-            }
+            for (const child of element.children)
+                below(child, under(path, nameOf(child, root)), root)
         }
         if (document.body)
             below(document.body, "body", document)
@@ -122,8 +130,13 @@
         return box.width > 0 && box.height > 0 && box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight
             && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
     }
-    // What there is to say of an element, or null: `box` only when it is on the screen, in
-    // canvas pixels as a note's coordinates are.
+    // A box of the page as [x, y, width, height] in canvas pixels, as a note's coordinates are. A
+    // page wider than the screen (one that sets no viewport), or pinched, is drawn scaled.
+    function onCanvas(box) {
+        const view = window.visualViewport
+        return [box.x - view.offsetLeft, box.y - view.offsetTop, box.width, box.height].map(v => Math.round(v * view.scale * 10) / 10)
+    }
+    // What there is to say of an element, or null: `box` only when it is on the screen.
     function describe(element) {
         const values = {}
         const text = textOf(element)
@@ -145,11 +158,8 @@
         if (Object.keys(values).length === 0 && !speaking.has(element.localName) && !element.id)
             return null
         const box = element.getBoundingClientRect()
-        // A page wider than the screen (one that sets no viewport), or pinched, is drawn scaled.
-        const view = window.visualViewport
         if (seen(element, box))
-            values.box = [box.x - view.offsetLeft, box.y - view.offsetTop, box.width, box.height]
-                .map(v => Math.round(v * view.scale * 10) / 10)
+            values.box = onCanvas(box)
         // Out of sight, only what restoring needs.
         else if (!("value" in values || "checked" in values || "open" in values || "scroll" in values))
             return null
@@ -172,6 +182,33 @@
             }
         }
         return { format: "protoboard-state/1", page: page, objects: objects }
+    }
+
+    // The element drawn at (x, y) of the canvas and then what it is in, out to the body, each as
+    // Elements::at() has a QML prototype's; a drawing (svg) as one.
+    function at(x, y) {
+        const view = window.visualViewport
+        const place = [x / view.scale + view.offsetLeft, y / view.scale + view.offsetTop]
+        let element = document.elementFromPoint(...place)
+        for (let inner = element; inner && inner.shadowRoot;) {
+            inner = inner.shadowRoot.elementFromPoint(...place)
+            if (inner === element)
+                break
+            element = inner || element
+        }
+        const chain = []
+        while (element && element !== document.documentElement) {
+            element = element.ownerSVGElement || element
+            const box = element.getBoundingClientRect()
+            const left = Math.max(0, box.left), top = Math.max(0, box.top)
+            const shown = new DOMRect(left, top, Math.min(innerWidth, box.right) - left, Math.min(innerHeight, box.bottom) - top)
+            if (shown.width > 0 && shown.height > 0)
+                chain.push({ path: pathOf(element), id: element.id, type: element.localName,
+                             text: (textOf(element) || element.getAttribute("aria-label") || element.getAttribute("alt") || "").slice(0, 120),
+                             box: onCanvas(shown) })
+            element = element.parentElement || element.getRootNode().host
+        }
+        return chain
     }
 
     // Frameworks keep a field's value themselves: they hear of another only from its events, and
@@ -266,6 +303,7 @@
 
     window.__protoboard = Object.freeze({
         capture: capture,
+        at: at,
         restore: restore,
         // The same state once more, at once; nothing after that.
         again(state) {

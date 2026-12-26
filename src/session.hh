@@ -1,5 +1,6 @@
 #pragma once
 
+#include "elements.hh"
 #include "popups.hh"
 #include "scenariodata.hh"
 #include "uistate.hh"
@@ -94,6 +95,12 @@ public:
     // that began the note, and are written once they are there and it was called.
     Q_INVOKABLE QString capture(QObject *prototype, const QString &view);
     Q_INVOKABLE void setPicture(const QString &capture, const QImage &picture);
+    // What is at (x, y) of the canvas of `prototype`, from the innermost out (Elements::at()): of what
+    // the capture `pictured` shows, while that was the last one taken, else as it is now.
+    Q_INVOKABLE QVariantList elementsAt(QObject *prototype, const QString &pictured, qreal x, qreal y) const;
+    // Where the element at `path` of `prototype` is written: "A.qml:24" for a file of the round,
+    // else by its path or URL; "" when nothing says.
+    Q_INVOKABLE QString sourceOf(QObject *prototype, const QString &path) const;
     Q_INVOKABLE void keepCapture();
     // The state of a web page, as JSON text: it comes a moment after capture(), which had none
     // for it, and maybe after keepCapture().
@@ -233,6 +240,9 @@ private:
     void writeCaptures();
     void writeState(const QString &capture, const QJsonObject &state) const;
     QHash<QString, Capture> m_captured;
+    // The capture last taken, and what was where in it: the prototype under its picture moves on.
+    QString m_taken;
+    Elements m_takenElements;
     Popups m_popups;
 
     QStringList m_notRestored;

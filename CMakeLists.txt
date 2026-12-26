@@ -86,6 +86,8 @@ qt_add_qml_module(protoboard
         src/sourceadapter.hh src/sourceadapter.cpp
         src/scenariodata.hh src/scenariodata.cpp
         src/uistate.hh src/uistate.cpp
+        src/objecttree.hh src/objecttree.cpp
+        src/elements.hh src/elements.cpp
         src/popups.hh src/popups.cpp
         src/convert.hh src/convert.cpp
         src/noteimage.hh src/noteimage.cpp

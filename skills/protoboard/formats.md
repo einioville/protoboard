@@ -366,7 +366,10 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
                         { "n": 1, "kind": "pin", "text": "Battery bar could be thicker", "at": [330, 38],
                           "image": "feedback/current--parked--1.png", "state": "captures/current--parked--1.json" },
                         { "n": 2, "kind": "drawing", "text": "Merge these", "box": [425, 400, 190, 56], "color": "#ff4f5e",
-                          "image": "feedback/current--parked--2.png", "state": "captures/current--parked--2.json" }
+                          "image": "feedback/current--parked--2.png", "state": "captures/current--parked--2.json" },
+                        { "n": 3, "kind": "element", "text": "Bolder", "box": [18, 16, 64, 16], "color": "#ff4f5e",
+                          "element": { "path": "header/title", "id": "title", "type": "Text", "text": "BATTERY", "source": "A.qml:18" },
+                          "image": "feedback/current--parked--3.png", "state": "captures/current--parked--2.json" }
                     ]
                 },
                 {
@@ -394,6 +397,18 @@ The place is a JSON pointer into `round.json`, or `<file>#<pointer>` into a file
 - `notes`: a pin's `at` is its spot; a drawing's `box` is `[x, y, width, height]` round its
   strokes, both in canvas pixels. A drawing may carry no text: the strokes are the note (a
   circle round something, an arrow, a crossed-out part).
+- `element`: what an `element` note is of, the part of the UI the reviewer picked, framed in the
+  image; its `box` is as much of it as was on the canvas. What is not known is left out:
+  - `path`: its name in the note's `state` ([State](#state)), for a web page a CSS path;
+  - `type` and `id`: `"Text"`, `"title"`; for a web page the tag and the element's `id`;
+  - `text`: what it said, or its title, up to 120 characters;
+  - `source`: the file and line it is written at. A file of the round by its name there
+    (`"A.qml:18"`), any other by its path, or the URL it has in the app
+    (`"qrc:/qt/qml/Demo/StatusTile.qml:18"`). A row of a list or a `Repeater` has its delegate's, and
+    its number in the `path` (`"rows/QQuickItem/TripRow[2]"`). A web page's elements have no `source`.
+
+  A control of Qt's is one element, whatever its style makes it of; one inside another of Qt's (a
+  row of a `ComboBox`'s list) has the `source` of that.
 - `image`: the prototype with that one note on it, at canvas size, as it was when the
   reviewer began the note (a turned 3D view, an open page), so notes of one view may show it
   in different states. Empty if it could not be saved.
