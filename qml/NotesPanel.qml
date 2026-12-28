@@ -186,7 +186,7 @@ ScrollView {
                 Text {
                     Layout.fillWidth: true
                     visible: group.notes.length === 0
-                    text: qsTr("Draw on the component or drop a pin, and a numbered note appears here. Click a note to see it on the component as it was then.")
+                    text: qsTr("Draw on the component, drop a pin or pick an element, and a numbered note appears here. Click a note to see it on the component as it was then.")
                     color: Style.faint
                     font.pixelSize: Style.font
                     wrapMode: Text.Wrap

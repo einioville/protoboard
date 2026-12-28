@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "Style.js" as Style
 
-// The drawing tools, in a column down the stage's edge: use / draw / pin / erase, the
+// The drawing tools, in a column down the stage's edge: use / draw / pin / erase / pick, the
 // pens, the pen width, undo and redo.
 Rectangle {
     id: tools
@@ -27,7 +27,8 @@ Rectangle {
                 { mode: "use", tip: qsTr("Use the component (1)") },
                 { mode: "draw", tip: qsTr("Draw on it (2)") },
                 { mode: "pin", tip: qsTr("Drop a numbered pin (3)") },
-                { mode: "erase", tip: qsTr("Erase from the note on show (4)") }
+                { mode: "erase", tip: qsTr("Erase from the note on show (4)") },
+                { mode: "pick", tip: qsTr("Pick an element of it (5)") }
             ]
 
             IconButton {

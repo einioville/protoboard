@@ -6,7 +6,7 @@ description: Prototype a UI element as several live variants and have the user r
 # Prototype rounds with protoboard
 
 The user reviews UI as **rounds**: you write several prototypes of one element, protoboard
-shows them live in the app's own engine (a web app's in a browser engine), the user keeps, draws on, pins and comments, and
+shows them live in the app's own engine (a web app's in a browser engine), the user keeps, draws on, pins, picks parts and comments, and
 their answer comes back as files. Formats are in [formats.md](formats.md); read it before
 writing your first round.
 
@@ -131,7 +131,9 @@ When the command exits 1 at once, no window opened: it printed what is wrong wit
 
 On exit, read `<round>/feedback.json` and look at every note's `image`: the drawing
 carries meaning the text leaves out (what is circled, where an arrow points), and a drawing
-with no text is a note too. Coordinates are canvas pixels on that image. It shows the
+with no text is a note too. A note of kind `element` is on a part the user picked: `element` names
+it, with the file and line it is written at (`source`), so that is what the text is about. Without
+any text, ask what about it. Coordinates are canvas pixels on the image. It shows the
 prototype in the state the note was made on, which may differ from note to note; when that
 state matters and the image does not tell it (a camera's angle, a scroll position), look it up
 in the note's `state` file. A web page's lists its elements with their boxes: find what a pin's `at` is

@@ -55,7 +55,7 @@ RowLayout {
 
         contentItem: NoteBadge {
             n: row.note.n
-            pin: row.note.kind === "pin"
+            pin: row.note.kind !== "drawing"
             color: row.note.color
             active: row.shown
         }
@@ -87,13 +87,25 @@ RowLayout {
             id: field
             Layout.fillWidth: true
             text: row.note.text
-            placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?") : qsTr("What does this drawing say?")
+            placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?")
+                           : row.note.kind === "element" ? qsTr("What about this element?") : qsTr("What does this drawing say?")
             onTextChanged: row.store.setText(row.viewKey, row.note.n, text)
             marked: row.shown
             onPressed: row.review.showNote(row.viewKey, row.note.n)
             onCommitted: if (row.shown) row.review.hideNote()
             onUndoPast: row.review.undo(true)
             onRedoPast: row.review.redo(true)
+        }
+        // The element it is of, and where that is written.
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: row.note.kind === "element"
+                ? [row.review.elementName(row.note.element), (row.note.element.source || "").replace(/^.*\//, "")].filter(Boolean).join(" · ") : ""
+            textFormat: Text.PlainText
+            color: Style.dim
+            font.pixelSize: Style.smallFont
+            elide: Text.ElideRight
         }
         Text {
             Layout.fillWidth: true

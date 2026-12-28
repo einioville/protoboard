@@ -2,8 +2,8 @@ import QtQuick
 import "Style.js" as Style
 
 // What the reviewer has said so far: per prototype whether it is kept and its overall
-// note, and per view (a prototype in a scenario) its numbered notes, each a pin or a
-// drawing, with the capture it was made on (Session::capture()). The stage shows one note at
+// note, and per view (a prototype in a scenario) its numbered notes, each a pin, an element or
+// a drawing, with the capture it was made on (Session::capture()). The stage shows one note at
 // a time, or none.
 //
 // Changes to the notes bump `rev`, which the views bind to; keeping a prototype, or its
@@ -240,6 +240,12 @@ QtObject {
         changed()
     }
 
+    // `element` is {path, id, type, text, source, box} (Session::elementsAt()).
+    function addElement(viewKey, element, color, made) {
+        add(viewKey, Object.assign({ kind: "element", text: "", color: colorText(color), box: element.box, element: described(element) }, made))
+        changed()
+    }
+
     // A new note, put on show with the keyboard in its field.
     function add(viewKey, note) {
         const list = ensureView(viewKey)
@@ -273,9 +279,9 @@ QtObject {
         return Math.hypot(x - ax - t * dx, y - ay - t * dy)
     }
 
-    // Removes the strokes of the drawing on show, or the pin, within `radius` of (x, y), on a
-    // canvas `width` wide.
-    function eraseAt(x, y, radius, width) {
+    // Removes the strokes of the drawing on show, or the pin or the element's frame, within
+    // `radius` of (x, y), on a canvas of `width` by `height`.
+    function eraseAt(x, y, radius, width, height) {
         if (!shown)
             return
         const hit = stroke => {
@@ -288,12 +294,19 @@ QtObject {
             }
             return false
         }
+        const half = Style.pinSize / 2
         const pinHit = pin => {
             const badge = Style.pinBadge(pin.x, pin.y, width)
-            const half = Style.pinSize / 2
             return distance(x, y, pin.x, pin.y, badge.x + half, badge.y + half) <= half
         }
-        const kept = shown.kind === "pin" ? (pinHit(shown) ? [] : [shown]) : shown.strokes.filter(s => !hit(s))
+        const frameHit = note => {
+            const f = Style.elementFrame(note.box, width, height)
+            const badge = Style.elementBadge(f, width, height)
+            return Math.hypot(x - badge.x - half, y - badge.y - half) <= half || hit({ width: Style.elementLine, points: [f.x, f.y, f.x + f.width, f.y, f.x + f.width, f.y + f.height,
+                                                                        f.x, f.y + f.height, f.x, f.y] })
+        }
+        const kept = shown.kind === "drawing" ? shown.strokes.filter(s => !hit(s))
+                   : (shown.kind === "pin" ? pinHit : frameHit)(shown) ? [] : [shown]
         if (kept.length === 0) {
             removeNote(shownKey, shownN)
         } else if (shown.kind === "drawing" && kept.length < shown.strokes.length) {
@@ -410,13 +423,26 @@ QtObject {
                                    state: note.capture ? "captures/" + note.capture + ".json" : "" }
                     if (s === "custom")
                         Object.assign(said, given(note))
-                    return Object.assign(said, note.kind === "pin" ? { at: [Math.round(note.x), Math.round(note.y)] }
-                                                                   : { box: bounds(note), color: note.color })
+                    if (note.kind === "pin")
+                        return Object.assign(said, { at: [Math.round(note.x), Math.round(note.y)] })
+                    if (note.kind === "element")
+                        return Object.assign(said, { element: note.element, box: note.box.map(Math.round), color: note.color })
+                    return Object.assign(said, { box: bounds(note), color: note.color })
                 }) })
             }
             result.prototypes.push(entry)
         }
         return result
+    }
+
+    // An element without what there is nothing to say of.
+    function described(element) {
+        const said = { path: element.path }
+        for (const name of ["id", "type", "text", "source"]) {
+            if (element[name])
+                said[name] = element[name]
+        }
+        return said
     }
 
     // The data of the reviewer's own scenario in `made`, {from, adjusted}, without what is empty.

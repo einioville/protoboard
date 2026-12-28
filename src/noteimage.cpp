@@ -28,20 +28,19 @@ void drawStrokes(QPainter *painter, const QJsonArray &strokes) {
     }
 }
 
-// As NoteBadge.qml: the number, in a drop with a corner at the spot, the lower left one unless
-// the canvas ends there (Style.pinBadge()).
-void drawPin(QPainter *painter, const QJsonObject &note, double width) {
-    constexpr double size = 24;
+constexpr double kBadgeSize = 24;
+
+// As NoteBadge.qml: the number, in a drop with its top left at `corner` and one of its corners
+// pointing at what it is of.
+void drawBadge(QPainter *painter, const QJsonObject &note, const QPointF &corner, bool tipRight, bool tipTop) {
+    constexpr double size = kBadgeSize;
     const QColor color(note.value(QStringLiteral("color")).toString());
-    const double x = note.value(QStringLiteral("x")).toDouble(), y = note.value(QStringLiteral("y")).toDouble();
-    const bool tipRight = x + size > width && x >= size;
-    const bool tipTop = y < size;
-    const QRectF box(tipRight ? x - size : x, tipTop ? y : y - size, size, size);
+    const QRectF box(corner, QSizeF(size, size));
     QPainterPath drop;
     drop.addEllipse(box);
-    QPainterPath corner;
-    corner.addRoundedRect(QRectF(tipRight ? box.center().x() : box.left(), tipTop ? box.top() : box.center().y(), size / 2, size / 2), 2, 2);
-    drop = drop.united(corner);
+    QPainterPath tip;
+    tip.addRoundedRect(QRectF(tipRight ? box.center().x() : box.left(), tipTop ? box.top() : box.center().y(), size / 2, size / 2), 2, 2);
+    drop = drop.united(tip);
     painter->setPen(QPen(QColor(0, 0, 0, 140), 1));
     painter->setBrush(color);
     painter->drawPath(drop);
@@ -51,6 +50,31 @@ void drawPin(QPainter *painter, const QJsonObject &note, double width) {
     painter->setFont(font);
     painter->setPen(color.lightnessF() > 0.6 ? QColor(0x11, 0x11, 0x11) : QColor(Qt::white));
     painter->drawText(box, Qt::AlignCenter, QString::number(note.value(QStringLiteral("n")).toInt()));
+}
+
+// At its spot, up and to the right of it unless the canvas ends there (Style.pinBadge()).
+void drawPin(QPainter *painter, const QJsonObject &note, double width) {
+    const double x = note.value(QStringLiteral("x")).toDouble(), y = note.value(QStringLiteral("y")).toDouble();
+    const bool tipRight = x + kBadgeSize > width && x >= kBadgeSize;
+    const bool tipTop = y < kBadgeSize;
+    drawBadge(painter, note, {tipRight ? x - kBadgeSize : x, tipTop ? y : y - kBadgeSize}, tipRight, tipTop);
+}
+
+// The frame round an element (Style.elementFrame()) and its badge (Style.elementBadge()).
+void drawElement(QPainter *painter, const QJsonObject &note, const QSize &canvas) {
+    constexpr double line = 2;
+    const QJsonArray box = note.value(QStringLiteral("box")).toArray();
+    const double x = box.at(0).toDouble(), y = box.at(1).toDouble();
+    const QRectF frame = QRectF(x, y, box.at(2).toDouble(), box.at(3).toDouble()).adjusted(-line, -line, line, line)
+        & QRectF(QPointF(), canvas);
+    painter->setPen(QPen(QColor(note.value(QStringLiteral("color")).toString()), line, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawRect(frame.adjusted(line / 2, line / 2, -line / 2, -line / 2));
+    const bool over = frame.top() >= kBadgeSize;
+    const bool under = !over && frame.bottom() + kBadgeSize <= canvas.height();
+    const bool tipRight = frame.left() + kBadgeSize > canvas.width() && frame.left() >= kBadgeSize;
+    drawBadge(painter, note, {tipRight ? frame.left() - kBadgeSize : frame.left(),
+                              over ? frame.top() - kBadgeSize : under ? frame.bottom() : frame.top()}, tipRight, !over);
 }
 
 }  // namespace
@@ -71,6 +95,8 @@ QString writeNoteImage(const QString &picture, const QString &path, const QJsonO
     painter.setRenderHint(QPainter::Antialiasing);
     if (note.value(QStringLiteral("kind")).toString() == QLatin1String("pin")) {
         drawPin(&painter, note, canvas.width());
+    } else if (note.value(QStringLiteral("kind")).toString() == QLatin1String("element")) {
+        drawElement(&painter, note, canvas);
     } else {
         drawStrokes(&painter, note.value(QStringLiteral("strokes")).toArray());
     }

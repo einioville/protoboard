@@ -18,9 +18,12 @@ the one you chose.
 3. It checks the round offscreen: every prototype in every scenario rendered to an image it
    looks at itself, so you never get one that fails to load.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
-   (tap, swipe, watch it move), compare two side by side, and in draw or pin mode mark them up.
+   (tap, swipe, watch it move), compare two side by side, and mark them up: draw, drop a pin, or
+   **pick an element**. That outlines the part under the pointer, and a click makes a note on it that
+   tells the agent which one it is and the file and line it is written at.
    **Custom**, beside the agent's scenarios, is yours: it starts from any of them, and you give
-   its values as you like, in every prototype at once; the agent's stay as they are. Each drawing and pin becomes a numbered note with its own text, made on the prototype
+   its values as you like, in every prototype at once; the agent's stay as they are. Each drawing,
+   pin and picked element becomes a numbered note with its own text, made on the prototype
    as it was at that moment: a turned 3D scene, an open page. The stage shows a note only
    while you make it; click it in the sheet to bring it back, with the prototype in that
    state, and go on from there by using it.
@@ -35,7 +38,8 @@ prototypes made from your notes. The window says under the button what it would 
 the next round lists what became of each of your notes.
 
 In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
-through the scenarios, **1**–**4** pick use, draw, pin and erase, **K** keeps the prototype on
+through the scenarios, **1**–**5** are the tools: use, draw, pin, erase and pick an element (then
+**Up** takes what it is in and **Down** goes back), **K** keeps the prototype on
 the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
 which), **D** opens or folds the scenario's data, **Enter** finishes a note, **Ctrl+Z** and
 **Ctrl+Shift+Z** undo and redo changes to the notes, **Ctrl** and the wheel zoom (**Ctrl+0**

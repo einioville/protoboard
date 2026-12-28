@@ -19,6 +19,8 @@ src/scenariodata.{hh,cpp}   scenarios' `sources` resolved: files, the data libra
 src/convert.{hh,cpp}     a round's plain value as the type a property takes
 src/popups.{hh,cpp}      prototypes' popups moved from the window's overlay onto the stage
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
+src/objecttree.{hh,cpp}  what each object of a prototype is called, its path: the same in a state and in a note
+src/elements.{hh,cpp}    the elements of a prototype: what is at a point of the canvas, and where one is written
 src/web.{hh,cpp}         the host API for web pages, and src/webproject.{hh,cpp} a web project: web.json, its
                          sources, its files served; both only in Protoboard::Web (PROTOBOARD_WEB)
 web/main.cpp             protoboard-web, the host of a project with no Qt app
@@ -37,7 +39,8 @@ qml/WebPage.qml          a prototype that is a web page: loads it with the scena
                          has it read and restore its state; over DevTools.qml, its DevTools connection
 qml/page.js              runs in every page first: `window.protoboard`, and the state of a page
 qml/DeviceMarks.qml      the clock, island and home indicator over a page's safe area
-qml/AnnotationLayer.qml  the marks of the note on show over a stage, in canvas pixels, and the pen
+qml/AnnotationLayer.qml  the marks of the note on show over a stage, in canvas pixels, the pen, and
+                         the element pointed at
 skills/protoboard/       the Claude Code skill and formats.md; .claude-plugin/ makes the repo a plugin
 example/                 a minimal host and rounds, built when this is the top-level project; PowerHistory
                          and its source show a singleton-backed element fed from .protoboard/data/;
@@ -83,9 +86,17 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
   on show takes that one's capture, since it is its picture the reviewer sees.
 - **A note's image is painted from its capture on submit** (`noteimage.cpp`), never grabbed from
   the stage: it needs no view shown again, and what paints there and in `AnnotationLayer` must
-  look the same (a pin's badge flips at the edges in `Style.pinBadge()` and `drawPin()`). Only a
+  look the same (a pin's badge flips at the edges in `Style.pinBadge()` and `drawPin()`; an element's
+  frame and badge are `Style.elementFrame()`, `elementBadge()` and `drawElement()`). Only a
   note whose capture is missing (it failed, or the draft is from before captures) has its view
   shown and captured then.
+- **An element is picked from the picture on show**: `Session` keeps what was where in the capture last
+  taken (`m_takenElements`), since the prototype under it moves on. A note opened again has just had the
+  prototype put back, so what is there now will do, and a web page is always asked what it has now
+  (`WebPage.elementsAt()`), which comes after the press.
+- **Only a warning says where an object is written** (`sourceOf()`): one is made with `qmlWarning()` and
+  heard from the engine, not printed. A host that listens to `QQmlEngine::warnings` hears it too, so it is
+  made as a note is, never while pointing.
 - **A capture is written after the stroke** (`Session::keepCapture()`), from memory until then:
   the press only reads the state, since writing would hold up the pen. The picture goes to
   `Session` as an image as soon as it is grabbed (`setPicture()`): before Qt 6.10.1 the grab's
