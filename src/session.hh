@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QPair>
 #include <QPointer>
+#include <QRectF>
 #include <QSet>
 #include <QSize>
 #include <QUrl>
@@ -98,6 +99,8 @@ public:
     // What is at (x, y) of the canvas of `prototype`, from the innermost out (Elements::at()): of what
     // the capture `pictured` shows, while that was the last one taken, else as it is now.
     Q_INVOKABLE QVariantList elementsAt(QObject *prototype, const QString &pictured, qreal x, qreal y) const;
+    // What `box` of it touches there (Elements::within()).
+    Q_INVOKABLE QVariantList elementsWithin(QObject *prototype, const QString &pictured, const QRectF &box) const;
     // Where the element at `path` of `prototype` is written: "A.qml:24" for a file of the round,
     // else by its path or URL; "" when nothing says.
     Q_INVOKABLE QString sourceOf(QObject *prototype, const QString &path) const;
@@ -218,6 +221,8 @@ private:
     void apply(SourceAdapter *adapter, ResolvedSource *source);
     void requested(SourceAdapter *adapter);
     ResolvedSource *fed(const QString &scenarioId, const QString &name);
+    // Those the capture `pictured` shows, while that was the last one taken, else as they are now.
+    Elements elementsOf(QObject *prototype, const QString &pictured) const;
 
     QDir m_dir;
     QVariantMap m_round;

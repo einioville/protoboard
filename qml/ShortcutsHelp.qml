@@ -12,7 +12,9 @@ Popup {
     readonly property var groups: [
         { title: qsTr("Tools"), keys: [
             ["1", qsTr("Use the prototype")], ["2", qsTr("Draw")], ["3", qsTr("Drop a pin")], ["4", qsTr("Erase from the note on show")],
-            ["5", qsTr("Pick an element")], ["Up  Down", qsTr("While picking: what the element is in, and back")],
+            ["5", qsTr("Pick an element, or drag a box over several")],
+            ["Ctrl+click", qsTr("While picking: add an element to the note, or take it out; or drag to add more")],
+            ["Up  Down", qsTr("While picking: what the element is in, and back; with Ctrl from the note's field too")],
             ["Ctrl+Z", qsTr("Undo the last change to the notes")], ["Ctrl+Shift+Z", qsTr("Redo it")],
             ["Enter", qsTr("Finish a note; Shift+Enter starts a new line")], ["Esc", qsTr("Leave a field, then the note, then the tool")] ] },
         { title: qsTr("Prototypes and scenarios"), keys: [

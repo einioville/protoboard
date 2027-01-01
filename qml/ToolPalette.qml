@@ -28,7 +28,7 @@ Rectangle {
                 { mode: "draw", tip: qsTr("Draw on it (2)") },
                 { mode: "pin", tip: qsTr("Drop a numbered pin (3)") },
                 { mode: "erase", tip: qsTr("Erase from the note on show (4)") },
-                { mode: "pick", tip: qsTr("Pick an element of it (5)") }
+                { mode: "pick", tip: qsTr("Pick an element of it, or drag over several (5)") }
             ]
 
             IconButton {

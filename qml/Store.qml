@@ -2,7 +2,7 @@ import QtQuick
 import "Style.js" as Style
 
 // What the reviewer has said so far: per prototype whether it is kept and its overall
-// note, and per view (a prototype in a scenario) its numbered notes, each a pin, an element or
+// note, and per view (a prototype in a scenario) its numbered notes, each a pin, elements or
 // a drawing, with the capture it was made on (Session::capture()). The stage shows one note at
 // a time, or none.
 //
@@ -240,9 +240,31 @@ QtObject {
         changed()
     }
 
-    // `element` is {path, id, type, text, source, box} (Session::elementsAt()).
-    function addElement(viewKey, element, color, made) {
-        add(viewKey, Object.assign({ kind: "element", text: "", color: colorText(color), box: element.box, element: described(element) }, made))
+    // A note on `elements`, each {path, id, type, text, source, box} (Session::elementsAt()).
+    function addElements(viewKey, elements, color, made) {
+        add(viewKey, Object.assign({ kind: "element", text: "", color: colorText(color), elements: elements.map(described) }, made))
+        changed()
+    }
+    // Adds `elements` to those of the note on show. With `toggle`, one it has goes instead.
+    function joinElements(elements, toggle) {
+        const key = shownKey, n = shownN
+        const has = element => shown.elements.some(e => e.path === element.path)
+        const kept = toggle ? shown.elements.filter(e => !elements.some(element => element.path === e.path)) : shown.elements
+        const added = elements.filter(element => !has(element)).map(described)
+        if (kept.length < shown.elements.length || added.length > 0)
+            keepElements(kept.concat(added))
+        // Its row is built anew: the keyboard goes back into its field.
+        if (isShown(key, n))
+            requestFocus(key, n)
+    }
+    // Leaves the note on show these elements; without any it goes.
+    function keepElements(elements) {
+        if (elements.length === 0) {
+            removeNote(shownKey, shownN)
+            return
+        }
+        remember(shownKey, shownN, shownN)
+        shown.elements = elements
         changed()
     }
 
@@ -279,8 +301,8 @@ QtObject {
         return Math.hypot(x - ax - t * dx, y - ay - t * dy)
     }
 
-    // Removes the strokes of the drawing on show, or the pin or the element's frame, within
-    // `radius` of (x, y), on a canvas of `width` by `height`.
+    // Removes the strokes of the drawing on show, its elements by their frames, or the pin, within
+    // `radius` of (x, y), on a canvas of `width` by `height`. The badge is the first element's.
     function eraseAt(x, y, radius, width, height) {
         if (!shown)
             return
@@ -299,14 +321,20 @@ QtObject {
             const badge = Style.pinBadge(pin.x, pin.y, width)
             return distance(x, y, pin.x, pin.y, badge.x + half, badge.y + half) <= half
         }
-        const frameHit = note => {
-            const f = Style.elementFrame(note.box, width, height)
+        const frameHit = (element, i) => {
+            const f = Style.elementFrame(element.box, width, height)
             const badge = Style.elementBadge(f, width, height)
-            return Math.hypot(x - badge.x - half, y - badge.y - half) <= half || hit({ width: Style.elementLine, points: [f.x, f.y, f.x + f.width, f.y, f.x + f.width, f.y + f.height,
-                                                                        f.x, f.y + f.height, f.x, f.y] })
+            return (i === 0 && Math.hypot(x - badge.x - half, y - badge.y - half) <= half)
+                || hit({ width: Style.elementLine, points: [f.x, f.y, f.x + f.width, f.y, f.x + f.width, f.y + f.height,
+                                                            f.x, f.y + f.height, f.x, f.y] })
         }
-        const kept = shown.kind === "drawing" ? shown.strokes.filter(s => !hit(s))
-                   : (shown.kind === "pin" ? pinHit : frameHit)(shown) ? [] : [shown]
+        if (shown.kind === "element") {
+            const left = shown.elements.filter((element, i) => !frameHit(element, i))
+            if (left.length < shown.elements.length)
+                keepElements(left)
+            return
+        }
+        const kept = shown.kind === "drawing" ? shown.strokes.filter(s => !hit(s)) : pinHit(shown) ? [] : [shown]
         if (kept.length === 0) {
             removeNote(shownKey, shownN)
         } else if (shown.kind === "drawing" && kept.length < shown.strokes.length) {
@@ -363,6 +391,22 @@ QtObject {
         // Objects of its own: a list in one that came from C++ is a copy each time it is
         // read, and a stroke added to it would be lost.
         const saved = JSON.parse(JSON.stringify(draft))
+        // Before any row is made of them.
+        for (const k in saved.views) {
+            for (const note of saved.views[k]) {
+                note.color = colorText(note.color)
+                // From before a note had more than one.
+                if (note.kind === "element" && !note.elements) {
+                    note.elements = [Object.assign({}, note.element, { box: note.box })]
+                    delete note.element
+                    delete note.box
+                }
+                if (note.kind === "drawing") {
+                    for (const stroke of note.strokes)
+                        stroke.color = colorText(stroke.color)
+                }
+            }
+        }
         protos = saved.protos || {}
         views = saved.views || {}
         roundNote = saved.roundNote || ""
@@ -371,15 +415,6 @@ QtObject {
             custom = { from: saved.custom.from, adjusted: Object.assign({ properties: {}, sources: {} }, saved.custom.adjusted) }
         past = []
         future = []
-        for (const k in views) {
-            for (const note of views[k]) {
-                note.color = colorText(note.color)
-                if (note.kind === "drawing") {
-                    for (const stroke of note.strokes)
-                        stroke.color = colorText(stroke.color)
-                }
-            }
-        }
         rev++
         protoRev++
         restored()
@@ -426,7 +461,8 @@ QtObject {
                     if (note.kind === "pin")
                         return Object.assign(said, { at: [Math.round(note.x), Math.round(note.y)] })
                     if (note.kind === "element")
-                        return Object.assign(said, { element: note.element, box: note.box.map(Math.round), color: note.color })
+                        return Object.assign(said, { elements: note.elements.map(e => Object.assign({}, e, { box: e.box.map(Math.round) })),
+                                                     color: note.color })
                     return Object.assign(said, { box: bounds(note), color: note.color })
                 }) })
             }
@@ -437,7 +473,7 @@ QtObject {
 
     // An element without what there is nothing to say of.
     function described(element) {
-        const said = { path: element.path }
+        const said = { path: element.path, box: element.box }
         for (const name of ["id", "type", "text", "source"]) {
             if (element[name])
                 said[name] = element[name]

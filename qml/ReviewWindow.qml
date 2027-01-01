@@ -103,6 +103,9 @@ ApplicationWindow {
     Shortcut { sequence: "5"; enabled: win.plainKeys; onActivated: win.review.mode = "pick" }
     Shortcut { sequence: "Up"; enabled: win.plainKeys && win.review.pointed !== null; onActivated: win.review.stepOut(1) }
     Shortcut { sequence: "Down"; enabled: win.plainKeys && win.review.pointed !== null; onActivated: win.review.stepOut(-1) }
+    // The same with Ctrl held to add another, when the note's field has the keyboard.
+    Shortcut { sequence: "Ctrl+Up"; enabled: !win.review.busy && win.review.pointed !== null; onActivated: win.review.stepOut(1) }
+    Shortcut { sequence: "Ctrl+Down"; enabled: !win.review.busy && win.review.pointed !== null; onActivated: win.review.stepOut(-1) }
     Shortcut { sequence: "PgDown"; enabled: win.stepKeys; onActivated: win.review.step(1) }
     Shortcut { sequence: "PgUp"; enabled: win.stepKeys; onActivated: win.review.step(-1) }
     Shortcut { sequence: "Ctrl+PgDown"; onActivated: win.review.stepScenario(1) }

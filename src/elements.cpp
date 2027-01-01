@@ -131,13 +131,22 @@ Elements::Elements(QObject *prototype, const QQuickItem *canvas) {
     }
 }
 
+bool Elements::isIn(int element, int other) const {
+    while (element >= 0 && (element = m_elements.at(element).around) != other) {
+    }
+    return element == other;
+}
+
+QVariantMap Elements::described(const Element &element) const {
+    return {{QStringLiteral("path"), element.path},
+            {QStringLiteral("id"), element.object ? idOf(element.object, element.path.isEmpty()) : QString()},
+            {QStringLiteral("type"), element.type},
+            {QStringLiteral("text"), element.text},
+            {QStringLiteral("box"), QVariantList{element.box.x(), element.box.y(), element.box.width(), element.box.height()}}};
+}
+
 QVariantList Elements::at(const QPointF &point) const {
     QVariantList chain;
-    const auto isIn = [&](int element, int other) {
-        while (element >= 0 && (element = m_elements.at(element).around) != other) {
-        }
-        return element == other;
-    };
     int top = -1;
     int around = -1;  // of an outline found on top
     for (auto drawn = m_drawn.crbegin(); drawn != m_drawn.crend(); ++drawn) {
@@ -156,14 +165,46 @@ QVariantList Elements::at(const QPointF &point) const {
         }
     }
     for (int i = top; i >= 0; i = m_elements.at(i).around) {
-        const Element &element = m_elements.at(i);
-        chain << QVariantMap{{QStringLiteral("path"), element.path},
-                             {QStringLiteral("id"), element.object ? idOf(element.object, element.path.isEmpty()) : QString()},
-                             {QStringLiteral("type"), element.type},
-                             {QStringLiteral("text"), element.text},
-                             {QStringLiteral("box"), QVariantList{element.box.x(), element.box.y(), element.box.width(), element.box.height()}}};
+        chain << described(m_elements.at(i));
     }
     return chain;
+}
+
+QVariantList Elements::within(const QRectF &box) const {
+    // Whether something else painted over `part` of the drawn thing at `index` hides all of it, as
+    // a dialog does the page. What is in the same element does not hide that.
+    const auto hidden = [&](qsizetype index, const QRectF &part) {
+        // Off the edges, where a point is in a shape or not as it happens.
+        const int element = m_drawn.at(index).element;
+        const double in = std::min({0.1, part.width() / 4, part.height() / 4});
+        const QRectF inner = part.adjusted(in, in, -in, -in);
+        return std::any_of(m_drawn.cbegin() + index + 1, m_drawn.cend(), [&](const Drawn &over) {
+            const auto has = [&](const QPointF &corner) { return over.shape.containsPoint(corner, Qt::OddEvenFill); };
+            return !over.outline && over.element != element && over.clip.contains(inner) && has(inner.topLeft())
+                && has(inner.topRight()) && has(inner.bottomLeft()) && has(inner.bottomRight()) && !isIn(over.element, element);
+        });
+    };
+    QList<bool> touched(m_elements.size(), false);
+    for (qsizetype i = 0; i < m_drawn.size(); ++i) {
+        const Drawn &drawn = m_drawn.at(i);
+        const QRectF part = drawn.shape.boundingRect() & drawn.clip & box;
+        if (!touched.at(drawn.element) && !part.isEmpty() && drawn.shape.intersects(QPolygonF(part)) && !hidden(i, part)) {
+            touched[drawn.element] = true;
+        }
+    }
+
+    QVariantList found;
+    QList<bool> taken(m_elements.size(), false);  // itself, or what it is in
+    for (qsizetype i = 0; i < m_elements.size(); ++i) {
+        const Element &element = m_elements.at(i);
+        if (element.around >= 0 && taken.at(element.around)) {
+            taken[i] = true;
+        } else if (touched.at(i) && !element.path.isEmpty() && !element.box.contains(box)) {
+            taken[i] = true;
+            found << described(element);
+        }
+    }
+    return found;
 }
 
 QString sourceOf(QObject *prototype, const QString &path) {

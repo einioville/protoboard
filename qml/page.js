@@ -189,26 +189,93 @@
     function at(x, y) {
         const view = window.visualViewport
         const place = [x / view.scale + view.offsetLeft, y / view.scale + view.offsetTop]
-        let element = document.elementFromPoint(...place)
+        let element = deepest(...place)
+        const chain = []
+        while (element && element !== document.documentElement) {
+            element = element.ownerSVGElement || element
+            const shown = common(element.getBoundingClientRect(), viewport())
+            if (shown)
+                chain.push(named(element, shown))
+            element = element.parentElement || element.getRootNode().host
+        }
+        return chain
+    }
+
+    // What `box` of the canvas, [x, y, width, height], touches, each as at() has it: what is drawn
+    // and seen there, as a whole, but not what all of the box is in, which it only picks parts of
+    // (Elements::within()).
+    function within(x, y, width, height) {
+        const view = window.visualViewport
+        const box = new DOMRect(x / view.scale + view.offsetLeft, y / view.scale + view.offsetTop, width / view.scale, height / view.scale)
+        const found = []
+        const look = (element, clip) => {
+            const style = getComputedStyle(element)
+            if (style.display === "none" || style.opacity === "0")
+                return
+            // What is fixed is not cut by what it is in.
+            const room = style.position === "fixed" ? viewport() : clip
+            const own = element.getBoundingClientRect()
+            const shown = common(own, room)
+            const part = shown && common(shown, box)
+            const whole = shown && shown.left <= box.left + 0.5 && shown.top <= box.top + 0.5
+                && shown.right >= box.right - 0.5 && shown.bottom >= box.bottom - 0.5
+            if (part && !whole && draws(element, style) && showsIn(element, part)) {
+                found.push(named(element, common(own, viewport())))
+                return
+            }
+            if (element.localName === "svg")
+                return
+            const left = style.overflow === "visible" || style.display === "contents" ? room : shown
+            for (const child of left ? [...(element.shadowRoot ? element.shadowRoot.children : []), ...element.children] : [])
+                look(child, left)
+        }
+        for (const element of document.body.children)
+            look(element, viewport())
+        return found
+    }
+    function viewport() { return new DOMRect(0, 0, innerWidth, innerHeight) }
+    // What two boxes of the page share, null when nothing.
+    function common(a, b) {
+        const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top)
+        const width = Math.min(a.right, b.right) - left, height = Math.min(a.bottom, b.bottom) - top
+        return width > 0 && height > 0 ? new DOMRect(left, top, width, height) : null
+    }
+    function named(element, shown) {
+        return { path: pathOf(element), id: element.id, type: element.localName,
+                 text: (textOf(element) || element.getAttribute("aria-label") || element.getAttribute("alt") || "").slice(0, 120),
+                 box: onCanvas(shown) }
+    }
+    // Whether there is something of the element itself to see, not only what is in it.
+    function draws(element, style) {
+        if (style.visibility !== "visible")
+            return false
+        return speaking.has(element.localName) || textOf(element) !== "" || style.backgroundImage !== "none" || style.boxShadow !== "none"
+            || !/^rgba\(.*, 0\)$|\/ 0\)$/.test(style.backgroundColor)
+            || ["Top", "Right", "Bottom", "Left"].some(side => parseFloat(style["border" + side + "Width"]) > 0)
+    }
+    // The element at a point of the page, in whatever shadow roots that is.
+    function deepest(x, y) {
+        let element = document.elementFromPoint(x, y)
         for (let inner = element; inner && inner.shadowRoot;) {
-            inner = inner.shadowRoot.elementFromPoint(...place)
+            inner = inner.shadowRoot.elementFromPoint(x, y)
             if (inner === element)
                 break
             element = inner || element
         }
-        const chain = []
-        while (element && element !== document.documentElement) {
-            element = element.ownerSVGElement || element
-            const box = element.getBoundingClientRect()
-            const left = Math.max(0, box.left), top = Math.max(0, box.top)
-            const shown = new DOMRect(left, top, Math.min(innerWidth, box.right) - left, Math.min(innerHeight, box.bottom) - top)
-            if (shown.width > 0 && shown.height > 0)
-                chain.push({ path: pathOf(element), id: element.id, type: element.localName,
-                             text: (textOf(element) || element.getAttribute("aria-label") || element.getAttribute("alt") || "").slice(0, 120),
-                             box: onCanvas(shown) })
-            element = element.parentElement || element.getRootNode().host
+        return element
+    }
+    // Whether the element is not hidden in all of `part` by another, as a dialog does the page.
+    function showsIn(element, part) {
+        const isIn = (inner, outer) => {
+            while (inner && inner !== outer)
+                inner = inner.parentElement || inner.getRootNode().host
+            return inner === outer
         }
-        return chain
+        const spots = [[0.5, 0.5], [0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]]
+        return spots.some(([x, y]) => {
+            const top = deepest(part.left + x * part.width, part.top + y * part.height)
+            return top && (isIn(top, element) || isIn(element, top))
+        })
     }
 
     // Frameworks keep a field's value themselves: they hear of another only from its events, and
@@ -304,6 +371,7 @@
     window.__protoboard = Object.freeze({
         capture: capture,
         at: at,
+        within: within,
         restore: restore,
         // The same state once more, at once; nothing after that.
         again(state) {
