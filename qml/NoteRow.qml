@@ -69,6 +69,8 @@ RowLayout {
             Qt.callLater(() => {
                 if (field && row.parent && row.store.takeFocus(row.viewKey, row.note.n)) {
                     field.forceActiveFocus()
+                    // A row built anew goes on where its text was being typed.
+                    field.cursorPosition = field.length
                     row.entered()
                 }
             })
@@ -88,7 +90,8 @@ RowLayout {
             Layout.fillWidth: true
             text: row.note.text
             placeholderText: row.note.kind === "pin" ? qsTr("What about this spot?")
-                           : row.note.kind === "element" ? qsTr("What about this element?") : qsTr("What does this drawing say?")
+                           : row.note.kind !== "element" ? qsTr("What does this drawing say?")
+                           : row.note.elements.length > 1 ? qsTr("What about these elements?") : qsTr("What about this element?")
             onTextChanged: row.store.setText(row.viewKey, row.note.n, text)
             marked: row.shown
             onPressed: row.review.showNote(row.viewKey, row.note.n)
@@ -96,12 +99,16 @@ RowLayout {
             onUndoPast: row.review.undo(true)
             onRedoPast: row.review.redo(true)
         }
-        // The element it is of, and where that is written.
+        // The element it is of, and where that is written; of several, which they are.
         Text {
             Layout.fillWidth: true
             visible: text.length > 0
-            text: row.note.kind === "element"
-                ? [row.review.elementName(row.note.element), (row.note.element.source || "").replace(/^.*\//, "")].filter(Boolean).join(" · ") : ""
+            text: {
+                const elements = row.note.elements || []
+                const names = elements.map(element => row.review.elementName(element)).join(", ")
+                return elements.length > 1 ? qsTr("%1 elements · %2").arg(elements.length).arg(names)
+                     : [names, elements.length > 0 && (elements[0].source || "").replace(/^.*\//, "")].filter(Boolean).join(" · ")
+            }
             textFormat: Text.PlainText
             color: Style.dim
             font.pixelSize: Style.smallFont

@@ -60,16 +60,23 @@ void drawPin(QPainter *painter, const QJsonObject &note, double width) {
     drawBadge(painter, note, {tipRight ? x - kBadgeSize : x, tipTop ? y : y - kBadgeSize}, tipRight, tipTop);
 }
 
-// The frame round an element (Style.elementFrame()) and its badge (Style.elementBadge()).
-void drawElement(QPainter *painter, const QJsonObject &note, const QSize &canvas) {
+// The frame round each element (Style.elementFrame()), and the badge at the first's
+// (Style.elementBadge()).
+void drawElements(QPainter *painter, const QJsonObject &note, const QSize &canvas) {
     constexpr double line = 2;
-    const QJsonArray box = note.value(QStringLiteral("box")).toArray();
-    const double x = box.at(0).toDouble(), y = box.at(1).toDouble();
-    const QRectF frame = QRectF(x, y, box.at(2).toDouble(), box.at(3).toDouble()).adjusted(-line, -line, line, line)
-        & QRectF(QPointF(), canvas);
+    const auto frameOf = [&](const QJsonValue &element) {
+        const QJsonArray box = element.toObject().value(QStringLiteral("box")).toArray();
+        return QRectF(box.at(0).toDouble(), box.at(1).toDouble(), box.at(2).toDouble(), box.at(3).toDouble())
+                   .adjusted(-line, -line, line, line)
+            & QRectF(QPointF(), canvas);
+    };
+    const QJsonArray elements = note.value(QStringLiteral("elements")).toArray();
     painter->setPen(QPen(QColor(note.value(QStringLiteral("color")).toString()), line, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     painter->setBrush(Qt::NoBrush);
-    painter->drawRect(frame.adjusted(line / 2, line / 2, -line / 2, -line / 2));
+    for (const QJsonValue &element : elements) {
+        painter->drawRect(frameOf(element).adjusted(line / 2, line / 2, -line / 2, -line / 2));
+    }
+    const QRectF frame = frameOf(elements.at(0));
     const bool over = frame.top() >= kBadgeSize;
     const bool under = !over && frame.bottom() + kBadgeSize <= canvas.height();
     const bool tipRight = frame.left() + kBadgeSize > canvas.width() && frame.left() >= kBadgeSize;
@@ -96,7 +103,7 @@ QString writeNoteImage(const QString &picture, const QString &path, const QJsonO
     if (note.value(QStringLiteral("kind")).toString() == QLatin1String("pin")) {
         drawPin(&painter, note, canvas.width());
     } else if (note.value(QStringLiteral("kind")).toString() == QLatin1String("element")) {
-        drawElement(&painter, note, canvas);
+        drawElements(&painter, note, canvas);
     } else {
         drawStrokes(&painter, note.value(QStringLiteral("strokes")).toArray());
     }

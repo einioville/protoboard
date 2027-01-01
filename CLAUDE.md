@@ -20,7 +20,7 @@ src/convert.{hh,cpp}     a round's plain value as the type a property takes
 src/popups.{hh,cpp}      prototypes' popups moved from the window's overlay onto the stage
 src/uistate.{hh,cpp}     a prototype's state: every object's properties captured, and put back
 src/objecttree.{hh,cpp}  what each object of a prototype is called, its path: the same in a state and in a note
-src/elements.{hh,cpp}    the elements of a prototype: what is at a point of the canvas, and where one is written
+src/elements.{hh,cpp}    the elements of a prototype: what is at a point of the canvas or in a box, and where one is written
 src/web.{hh,cpp}         the host API for web pages, and src/webproject.{hh,cpp} a web project: web.json, its
                          sources, its files served; both only in Protoboard::Web (PROTOBOARD_WEB)
 web/main.cpp             protoboard-web, the host of a project with no Qt app
@@ -87,13 +87,16 @@ On a machine with no display, `xvfb-run -a` goes in front of a check (offscreen 
 - **A note's image is painted from its capture on submit** (`noteimage.cpp`), never grabbed from
   the stage: it needs no view shown again, and what paints there and in `AnnotationLayer` must
   look the same (a pin's badge flips at the edges in `Style.pinBadge()` and `drawPin()`; an element's
-  frame and badge are `Style.elementFrame()`, `elementBadge()` and `drawElement()`). Only a
+  frame and badge are `Style.elementFrame()`, `elementBadge()` and `drawElements()`). Only a
   note whose capture is missing (it failed, or the draft is from before captures) has its view
   shown and captured then.
 - **An element is picked from the picture on show**: `Session` keeps what was where in the capture last
   taken (`m_takenElements`), since the prototype under it moves on. A note opened again has just had the
   prototype put back, so what is there now will do, and a web page is always asked what it has now
   (`WebPage.elementsAt()`), which comes after the press.
+- **A pick is made when the button is up** (`AnnotationLayer.picking`), since until then it may become a
+  drag; its capture is from the press, like any note's. What a box takes is worked out twice, to the
+  same rule, and must stay so: `Elements::within()` and `within()` in `page.js`.
 - **Only a warning says where an object is written** (`sourceOf()`): one is made with `qmlWarning()` and
   heard from the engine, not printed. A host that listens to `QQmlEngine::warnings` hears it too, so it is
   made as a note is, never while pointing.

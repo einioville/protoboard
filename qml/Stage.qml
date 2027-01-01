@@ -113,6 +113,13 @@ Item {
         else
             done(review.session.elementsAt(element, review.pictured, x, y))
     }
+    // The same for those that `box` of the canvas touches, but for what all of it is in.
+    function elementsWithin(box, done) {
+        if (page)
+            page.elementsWithin(box, done)
+        else
+            done(review.session.elementsWithin(element, review.pictured, box))
+    }
     // Where such an element is written, "" for a web page's.
     function sourceOf(element) { return page ? "" : review.session.sourceOf(stage.element, element.path) }
     // Puts the prototype back into the state of the capture `name`.
@@ -532,6 +539,8 @@ Item {
             text: !stage.annotatable ? ""
                 : stage.review.mode === "erase" && !stage.review.store.shown
                     ? qsTr("The eraser works on the note on show. Open a note from the list first.")
+                : stage.review.under.length > 0 && stage.review.store.shown && stage.review.store.shown.kind === "element"
+                    ? qsTr("Ctrl+click adds it to the note, or takes it out. A click starts another note.")
                 : stage.review.under.length > 1
                     ? qsTr("Click to make a note on it. Up takes what it is in, Down goes back.")
                 : stage.review.keysInPrototype

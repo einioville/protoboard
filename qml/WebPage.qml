@@ -194,6 +194,13 @@ Item {
         else
             tools.evaluate("__protoboard.at(" + x + ", " + y + ")", elements => done(elements || []))
     }
+    // `done` gets those that `box` touches (Stage.elementsWithin()).
+    function elementsWithin(box, done) {
+        if (tools.status !== WebSocket.Open || fault !== "" || loading)
+            done([])
+        else
+            tools.evaluate("__protoboard.within(" + [box.x, box.y, box.width, box.height].join(", ") + ")", elements => done(elements || []))
+    }
     // Puts the page back into `state`, once it is there; `done` gets what could not be.
     function restore(state, done) {
         pending = state === "" ? null : { state: state, there: false, done: done }

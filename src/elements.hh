@@ -32,6 +32,10 @@ public:
     // as is on the canvas; `text` what it says, or its title, and that and `id` "" when it has none.
     // One that is gone by now has no `id`.
     QVariantList at(const QPointF &point) const;
+    // What `box` of the canvas touches, each as at() has it: what is drawn and seen there, as a
+    // whole, but not what all of the box is in, which it only picks parts of. The prototype itself
+    // never is one.
+    QVariantList within(const QRectF &box) const;
 
 private:
     struct Element {
@@ -51,7 +55,11 @@ private:
     };
     struct Walk;
 
-    QList<Element> m_elements;
+    // Whether `element` is in `other`, as any is in -1.
+    bool isIn(int element, int other) const;
+    QVariantMap described(const Element &element) const;
+
+    QList<Element> m_elements;  // one before what is in it
     QList<Drawn> m_drawn;  // as painted: the last is on top
 };
 

@@ -20,7 +20,8 @@ the one you chose.
 4. It opens the review window and waits. You switch prototypes and scenarios, use each one
    (tap, swipe, watch it move), compare two side by side, and mark them up: draw, drop a pin, or
    **pick an element**. That outlines the part under the pointer, and a click makes a note on it that
-   tells the agent which one it is and the file and line it is written at.
+   tells the agent which one it is and the file and line it is written at. For one note on several,
+   drag a box over them, or add each with **Ctrl**+click, which also takes one out again.
    **Custom**, beside the agent's scenarios, is yours: it starts from any of them, and you give
    its values as you like, in every prototype at once; the agent's stay as they are. Each drawing,
    pin and picked element becomes a numbered note with its own text, made on the prototype
@@ -39,11 +40,11 @@ the next round lists what became of each of your notes.
 
 In the window, **PgUp** / **PgDn** step through the prototypes, **Ctrl+PgUp** / **Ctrl+PgDn**
 through the scenarios, **1**–**5** are the tools: use, draw, pin, erase and pick an element (then
-**Up** takes what it is in and **Down** goes back), **K** keeps the prototype on
-the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn** pick
-which), **D** opens or folds the scenario's data, **Enter** finishes a note, **Ctrl+Z** and
-**Ctrl+Shift+Z** undo and redo changes to the notes, **Ctrl** and the wheel zoom (**Ctrl+0**
-fits, **Ctrl+1** is the real size), **Space** or the middle button and a drag move about, and
+**Up** takes what it is in and **Down** goes back, **Ctrl**+click adds another), **K** keeps the
+prototype on the stage, **C** shows it side by side with another (**Shift+PgUp** / **Shift+PgDn**
+pick which), **D** opens or folds the scenario's data, **Enter** finishes a note, **Ctrl+Z** and
+**Ctrl+Shift+Z** undo and redo changes to the notes, **Ctrl** and the wheel zoom (**Ctrl+0** fits,
+**Ctrl+1** is the real size), **Space** or the middle button and a drag move about, and
 **Tab** reaches Keep and the two ways out. **?** or **F1** lists them all. A part of the
 prototype that takes keys itself (a keypad, a list with type-ahead) gets the plain ones while it
 has the focus; **Esc** takes them back.

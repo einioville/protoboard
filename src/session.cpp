@@ -544,9 +544,16 @@ QString checkDraft(const QJsonObject &draft) {
             if (good && kind == QLatin1String("pin")) {
                 good = note.value(QStringLiteral("x")).isDouble() && note.value(QStringLiteral("y")).isDouble();
             } else if (good && kind == QLatin1String("element")) {
-                const QJsonValue box = note.value(QStringLiteral("box"));
-                good = isNumbers(box) && box.toArray().size() == 4
-                    && note.value(QStringLiteral("element")).toObject().value(QStringLiteral("path")).isString();
+                const auto isElement = [&](const QJsonValue &element, const QJsonValue &box) {
+                    return isNumbers(box) && box.toArray().size() == 4 && element.toObject().value(QStringLiteral("path")).isString();
+                };
+                const QJsonArray elements = note.value(QStringLiteral("elements")).toArray();
+                // An earlier build's has one `element`, with its box in the note (Store.restore()).
+                good = elements.isEmpty()
+                    ? isElement(note.value(QStringLiteral("element")), note.value(QStringLiteral("box")))
+                    : std::all_of(elements.begin(), elements.end(), [&](const QJsonValue &element) {
+                          return isElement(element, element.toObject().value(QStringLiteral("box")));
+                      });
             } else if (good && kind == QLatin1String("drawing")) {
                 const QJsonArray strokes = note.value(QStringLiteral("strokes")).toArray();
                 good = !strokes.isEmpty();
@@ -828,8 +835,15 @@ QString Session::capture(QObject *prototype, const QString &view) {
 }
 
 QVariantList Session::elementsAt(QObject *prototype, const QString &pictured, qreal x, qreal y) const {
-    const bool taken = !pictured.isEmpty() && pictured == m_taken;
-    return (taken ? m_takenElements : Elements(prototype, canvasOf(prototype))).at({x, y});
+    return elementsOf(prototype, pictured).at({x, y});
+}
+
+QVariantList Session::elementsWithin(QObject *prototype, const QString &pictured, const QRectF &box) const {
+    return elementsOf(prototype, pictured).within(box);
+}
+
+Elements Session::elementsOf(QObject *prototype, const QString &pictured) const {
+    return !pictured.isEmpty() && pictured == m_taken ? m_takenElements : Elements(prototype, canvasOf(prototype));
 }
 
 QString Session::sourceOf(QObject *prototype, const QString &path) const {

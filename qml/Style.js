@@ -48,7 +48,7 @@ function elementFrame(box, width, height) {
     return { x: x, y: y, width: Math.min(width, box[0] + box[2] + elementLine) - x,
              height: Math.min(height, box[1] + box[3] + elementLine) - y }
 }
-// Where the badge of such a frame goes, as pinBadge(): over its left end, or under it where the
+// Where the badge of such a frame goes (a note's first), as pinBadge(): over its left end, or under it where the
 // canvas ends, and in it only where that does too.
 function elementBadge(frame, width, height) {
     var over = frame.y >= pinSize
